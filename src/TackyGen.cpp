@@ -10,11 +10,20 @@
 #include "TypeTable.h"
 #include "Symbols.h"
 
-// use this as the "result" of void expressions that don't return a result
-auto dummyOperand = std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeIntZero()));
+TackyGen::TackyGen(Symbols::SymbolTable &symbolTable, TypeTableNS::TypeTable &typeTable, ArenaAllocator &arena)
+    : _symbolTable(symbolTable), _typeTable(typeTable), _arena(arena)
+{
+    // use this as the "result" of void expressions that don't return a result
+    _dummyOperand = _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeIntZero()));
+}
 
-ssize_t
-TackyGen::getPtrScale(const Types::DataType &type)
+std::string expResultToString(const ExpResult &expRes)
+{
+    return std::visit([](const auto &v)
+                      { return v.toString(); }, expRes);
+}
+
+ssize_t TackyGen::getPtrScale(const Types::DataType &type)
 {
     if (auto ptrType = Types::getPointerType(type))
     {
@@ -24,44 +33,6 @@ TackyGen::getPtrScale(const Types::DataType &type)
     {
         throw std::runtime_error("Internal error: tried to get scale of non-pointer type");
     }
-}
-
-// An expression result that may or may not be lvalue converted
-struct PlainOperand
-{
-    std::shared_ptr<TACKY::Val> val;
-    std::string toString() const
-    {
-        return "PlainOperand";
-    }
-};
-
-struct DereferencedPointer
-{
-    std::shared_ptr<TACKY::Val> val;
-    std::string toString() const
-    {
-        return "DereferencedPointer";
-    }
-};
-
-struct SubObject
-{
-    std::string base;
-    int offset;
-
-    std::string toString() const
-    {
-        return "SubObject(base=" + base + ", offset=" + std::to_string(offset) + ")";
-    }
-};
-
-using ExpResult = std::variant<PlainOperand, DereferencedPointer, SubObject>;
-
-std::string expResultToString(const ExpResult &expRes)
-{
-    return std::visit([](const auto &v)
-                      { return v.toString(); }, expRes);
 }
 
 int TackyGen::getMemberOffset(const std::string &member, const Types::DataType &type)
@@ -97,15 +68,13 @@ int TackyGen::getMemberPointerOffset(const std::string &member, const Types::Dat
         throw std::runtime_error("Internal error: trying to get member through pointer but is not a pointer type");
 }
 
-std::shared_ptr<TACKY::Constant>
-TackyGen::evalSize(const Types::DataType &type)
+TACKY::Constant *TackyGen::evalSize(const Types::DataType &type)
 {
     auto size = Types::getSize(type, _typeTable);
-    return std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(size)));
+    return _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(size)));
 }
 
-std::string
-TackyGen::createTmp(const std::optional<Types::DataType> &type)
+std::string TackyGen::createTmp(const std::optional<Types::DataType> &type)
 {
     if (!type.has_value())
         throw std::runtime_error("Internal error: type is null");
@@ -115,8 +84,7 @@ TackyGen::createTmp(const std::optional<Types::DataType> &type)
     return name;
 }
 
-std::shared_ptr<Constants::Const>
-TackyGen::mkConst(const std::optional<Types::DataType> &type, int64_t i)
+std::shared_ptr<Constants::Const> TackyGen::mkConst(const std::optional<Types::DataType> &type, int64_t i)
 {
     if (!type.has_value())
         throw std::runtime_error("Internal error: type is not defined");
@@ -125,39 +93,37 @@ TackyGen::mkConst(const std::optional<Types::DataType> &type, int64_t i)
     return ConstConvert::convert(*type, asInt);
 }
 
-std::shared_ptr<AST::Constant>
-TackyGen::mkAstConst(const std::optional<Types::DataType> &type, int64_t i)
+AST::Constant *TackyGen::mkAstConst(const std::optional<Types::DataType> &type, int64_t i)
 {
-    return std::make_shared<AST::Constant>(mkConst(type, i));
+    return _arena.alloc<AST::Constant>(mkConst(type, i));
 }
 
-std::shared_ptr<TACKY::Instruction>
-TackyGen::getCastInst(const std::shared_ptr<TACKY::Val> &src, const std::shared_ptr<TACKY::Val> &dst, const Types::DataType &srcType, const Types::DataType &dstType)
+TACKY::Instruction *TackyGen::getCastInst(TACKY::Val *src, TACKY::Val *dst, const Types::DataType &srcType, const Types::DataType &dstType)
 {
     if (Types::isDoubleType(dstType))
     {
         if (Types::isSigned(srcType))
-            return std::make_shared<TACKY::IntToDouble>(src, dst);
+            return _arena.alloc<TACKY::IntToDouble>(src, dst);
         else
-            return std::make_shared<TACKY::UIntToDouble>(src, dst);
+            return _arena.alloc<TACKY::UIntToDouble>(src, dst);
     }
     else if (Types::isDoubleType(srcType))
     {
         if (Types::isSigned(dstType))
-            return std::make_shared<TACKY::DoubleToInt>(src, dst);
+            return _arena.alloc<TACKY::DoubleToInt>(src, dst);
         else
-            return std::make_shared<TACKY::DoubleToUInt>(src, dst);
+            return _arena.alloc<TACKY::DoubleToUInt>(src, dst);
     }
 
     // Cast between int types. Note: assumes src and dst have different types
     if (Types::getSize(dstType, _typeTable) == Types::getSize(srcType, _typeTable))
-        return std::make_shared<TACKY::Copy>(src, dst);
+        return _arena.alloc<TACKY::Copy>(src, dst);
     else if (Types::getSize(dstType, _typeTable) < Types::getSize(srcType, _typeTable))
-        return std::make_shared<TACKY::Truncate>(src, dst);
+        return _arena.alloc<TACKY::Truncate>(src, dst);
     else if (Types::isSigned(srcType))
-        return std::make_shared<TACKY::SignExtend>(src, dst);
+        return _arena.alloc<TACKY::SignExtend>(src, dst);
     else
-        return std::make_shared<TACKY::ZeroExtend>(src, dst);
+        return _arena.alloc<TACKY::ZeroExtend>(src, dst);
 }
 
 std::string TackyGen::breakLabel(const std::string &id)
@@ -233,10 +199,9 @@ TACKY::BinaryOp TackyGen::convertBinop(AST::BinaryOp op)
     }
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitTackyForDoLoop(const std::shared_ptr<AST::DoWhile> &doLoop)
+std::vector<TACKY::Instruction *> TackyGen::emitTackyForDoLoop(AST::DoWhile *doLoop)
 {
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
 
     auto startLabel = UniqueIds::makeLabel("do_loop_start");
     auto contLabel = continueLabel(doLoop->getId());
@@ -244,129 +209,125 @@ TackyGen::emitTackyForDoLoop(const std::shared_ptr<AST::DoWhile> &doLoop)
     auto bodyInsts = emitTackyForStatement(doLoop->getBody());
     auto [evalCond, c] = emitTackyAndConvert(doLoop->getCondition());
 
-    insts.push_back(std::make_shared<TACKY::Label>(startLabel));
+    insts.push_back(_arena.alloc<TACKY::Label>(startLabel));
     insts.insert(insts.end(), bodyInsts.begin(), bodyInsts.end());
-    insts.push_back(std::make_shared<TACKY::Label>(contLabel));
+    insts.push_back(_arena.alloc<TACKY::Label>(contLabel));
     insts.insert(insts.end(), evalCond.begin(), evalCond.end());
-    insts.push_back(std::make_shared<TACKY::JumpIfNotZero>(c, startLabel));
-    insts.push_back(std::make_shared<TACKY::Label>(brkLabel));
+    insts.push_back(_arena.alloc<TACKY::JumpIfNotZero>(c, startLabel));
+    insts.push_back(_arena.alloc<TACKY::Label>(brkLabel));
 
     return insts;
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitTackyForWhileLoop(const std::shared_ptr<AST::While> &whileLoop)
+std::vector<TACKY::Instruction *> TackyGen::emitTackyForWhileLoop(AST::While *whileLoop)
 {
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
 
     auto contLabel = continueLabel(whileLoop->getId());
     auto brkLabel = breakLabel(whileLoop->getId());
     auto [evalCond, c] = emitTackyAndConvert(whileLoop->getCondition());
     auto bodyInsts = emitTackyForStatement(whileLoop->getBody());
 
-    insts.push_back(std::make_shared<TACKY::Label>(contLabel));
+    insts.push_back(_arena.alloc<TACKY::Label>(contLabel));
     insts.insert(insts.end(), evalCond.begin(), evalCond.end());
-    insts.push_back(std::make_shared<TACKY::JumpIfZero>(c, brkLabel));
+    insts.push_back(_arena.alloc<TACKY::JumpIfZero>(c, brkLabel));
     insts.insert(insts.end(), bodyInsts.begin(), bodyInsts.end());
-    insts.push_back(std::make_shared<TACKY::Jump>(contLabel));
-    insts.push_back(std::make_shared<TACKY::Label>(brkLabel));
+    insts.push_back(_arena.alloc<TACKY::Jump>(contLabel));
+    insts.push_back(_arena.alloc<TACKY::Label>(brkLabel));
 
     return insts;
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitTackyForForLoop(const std::shared_ptr<AST::For> &forLoop)
+std::vector<TACKY::Instruction *> TackyGen::emitTackyForForLoop(AST::For *forLoop)
 {
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
 
     auto startLabel = UniqueIds::makeLabel("for_start");
     auto contLabel = continueLabel(forLoop->getId());
     auto brkLabel = breakLabel(forLoop->getId());
     auto bodyInsts = emitTackyForStatement(forLoop->getBody());
 
-    auto forInitInsts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
-    if (auto initDecl = std::dynamic_pointer_cast<AST::InitDecl>(forLoop->getInit()))
+    auto forInitInsts = std::vector<TACKY::Instruction *>{};
+    if (auto initDecl = dynamic_cast<AST::InitDecl *>(forLoop->getInit()))
     {
         auto innerInsts = emitVarDeclaration(initDecl->getDecl());
         forInitInsts.insert(forInitInsts.end(), innerInsts.begin(), innerInsts.end());
     }
-    else if (auto initExp = std::dynamic_pointer_cast<AST::InitExp>(forLoop->getInit()))
+    else if (auto initExp = dynamic_cast<AST::InitExp *>(forLoop->getInit()))
     {
-        if (initExp->getOptExp().has_value())
+        if (initExp->getExp() != nullptr)
         {
-            auto [innerInsts, _] = emitTackyForExp(initExp->getOptExp().value());
+            auto [innerInsts, _] = emitTackyForExp(initExp->getExp());
             forInitInsts.insert(forInitInsts.end(), innerInsts.begin(), innerInsts.end());
         }
     }
 
-    auto testCondInsts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
-    if (forLoop->getOptCondition().has_value())
+    auto testCondInsts = std::vector<TACKY::Instruction *>{};
+    if (forLoop->getCondition() != nullptr)
     {
-        auto [innerInsts, c] = emitTackyAndConvert(forLoop->getOptCondition().value());
+        auto [innerInsts, c] = emitTackyAndConvert(forLoop->getCondition());
         testCondInsts.insert(testCondInsts.end(), innerInsts.begin(), innerInsts.end());
-        testCondInsts.push_back(std::make_shared<TACKY::JumpIfZero>(c, brkLabel));
+        testCondInsts.push_back(_arena.alloc<TACKY::JumpIfZero>(c, brkLabel));
     }
 
-    auto postInsts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
-    if (forLoop->getOptPost().has_value())
+    auto postInsts = std::vector<TACKY::Instruction *>{};
+    if (forLoop->getPost() != nullptr)
     {
-        auto [innerInsts, _] = emitTackyForExp(forLoop->getOptPost().value());
+        auto [innerInsts, _] = emitTackyForExp(forLoop->getPost());
         postInsts.insert(postInsts.end(), innerInsts.begin(), innerInsts.end());
     }
 
     insts.insert(insts.end(), forInitInsts.begin(), forInitInsts.end());
-    insts.push_back(std::make_shared<TACKY::Label>(startLabel));
+    insts.push_back(_arena.alloc<TACKY::Label>(startLabel));
     insts.insert(insts.end(), testCondInsts.begin(), testCondInsts.end());
     insts.insert(insts.end(), bodyInsts.begin(), bodyInsts.end());
-    insts.push_back(std::make_shared<TACKY::Label>(contLabel));
+    insts.push_back(_arena.alloc<TACKY::Label>(contLabel));
     insts.insert(insts.end(), postInsts.begin(), postInsts.end());
-    insts.push_back(std::make_shared<TACKY::Jump>(startLabel));
-    insts.push_back(std::make_shared<TACKY::Label>(brkLabel));
+    insts.push_back(_arena.alloc<TACKY::Jump>(startLabel));
+    insts.push_back(_arena.alloc<TACKY::Label>(brkLabel));
 
     return insts;
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitFunCall(const std::shared_ptr<AST::FunctionCall> &fnCall)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitFunCall(AST::FunctionCall *fnCall)
 {
-    std::optional<std::shared_ptr<TACKY::Var>> dst = std::nullopt;
+    TACKY::Val *dst = nullptr;
 
     if (Types::isVoidType(*fnCall->getDataType()))
     {
-        dst = std::nullopt;
+        dst = nullptr;
     }
     else
     {
         auto dstName = createTmp(fnCall->getDataType());
-        dst = std::make_optional(std::make_shared<TACKY::Var>(dstName));
+        dst = _arena.alloc<TACKY::Var>(dstName);
     }
 
-    std::vector<std::shared_ptr<TACKY::Instruction>> argInsts{};
-    std::vector<std::shared_ptr<TACKY::Val>> argVal{};
+    std::vector<TACKY::Instruction *> argInsts{};
+    std::vector<TACKY::Val *> argVal{};
 
-    for (const auto &arg : fnCall->getArgs())
+    for (const auto arg : fnCall->getArgs())
     {
         auto [insts, v] = emitTackyAndConvert(arg);
         argInsts.insert(argInsts.end(), insts.begin(), insts.end());
         argVal.push_back(v);
     }
 
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
     insts.insert(insts.end(), argInsts.begin(), argInsts.end());
-    insts.push_back(std::make_shared<TACKY::FunCall>(fnCall->getName(), argVal, dst));
+    insts.push_back(_arena.alloc<TACKY::FunCall>(fnCall->getName(), argVal, dst));
 
-    std::shared_ptr<TACKY::Val> dstVal = dst.has_value() ? std::static_pointer_cast<TACKY::Val>(dst.value()) : std::static_pointer_cast<TACKY::Val>(dummyOperand);
+    TACKY::Val *dstVal = dst != nullptr ? static_cast<TACKY::Val *>(dst) : static_cast<TACKY::Val *>(_dummyOperand);
 
     return {
         insts,
-        std::make_shared<ExpResult>(PlainOperand{dstVal}),
+        _arena.alloc<ExpResult>(PlainOperand{dstVal}),
     };
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitConditionalExp(const std::shared_ptr<AST::Conditional> &conditional)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitConditionalExp(AST::Conditional *conditional)
 {
-    std::vector<std::shared_ptr<TACKY::Instruction>> insts{};
+    std::vector<TACKY::Instruction *> insts{};
 
     auto [evalCond, v] = emitTackyAndConvert(conditional->getCondition());
     auto [evalV1, v1] = emitTackyAndConvert(conditional->getThen());
@@ -375,210 +336,134 @@ TackyGen::emitConditionalExp(const std::shared_ptr<AST::Conditional> &conditiona
     auto e2Label = UniqueIds::makeLabel("conditional_else");
     auto endLabel = UniqueIds::makeLabel("conditional_end");
 
-    std::shared_ptr<TACKY::Val> dst = nullptr;
+    TACKY::Val *dst = nullptr;
 
     if (Types::isVoidType(*conditional->getDataType()))
     {
-        dst = dummyOperand;
+        dst = _dummyOperand;
     }
     else
     {
         auto dstName = createTmp(conditional->getDataType());
-        dst = std::make_shared<TACKY::Var>(dstName);
+        dst = _arena.alloc<TACKY::Var>(dstName);
     }
 
     // common instructions
     insts.insert(insts.end(), evalCond.begin(), evalCond.end());
-    insts.push_back(std::make_shared<TACKY::JumpIfZero>(v, e2Label));
+    insts.push_back(_arena.alloc<TACKY::JumpIfZero>(v, e2Label));
     insts.insert(insts.end(), evalV1.begin(), evalV1.end());
 
     // remaining instructions
     if (Types::isVoidType(*conditional->getDataType()))
     {
-        insts.push_back(std::make_shared<TACKY::Jump>(endLabel));
-        insts.push_back(std::make_shared<TACKY::Label>(e2Label));
+        insts.push_back(_arena.alloc<TACKY::Jump>(endLabel));
+        insts.push_back(_arena.alloc<TACKY::Label>(e2Label));
         insts.insert(insts.end(), evalV2.begin(), evalV2.end());
-        insts.push_back(std::make_shared<TACKY::Label>(endLabel));
+        insts.push_back(_arena.alloc<TACKY::Label>(endLabel));
     }
     else
     {
-        insts.push_back(std::make_shared<TACKY::Copy>(v1, dst));
-        insts.push_back(std::make_shared<TACKY::Jump>(endLabel));
-        insts.push_back(std::make_shared<TACKY::Label>(e2Label));
+        insts.push_back(_arena.alloc<TACKY::Copy>(v1, dst));
+        insts.push_back(_arena.alloc<TACKY::Jump>(endLabel));
+        insts.push_back(_arena.alloc<TACKY::Label>(e2Label));
         insts.insert(insts.end(), evalV2.begin(), evalV2.end());
-        insts.push_back(std::make_shared<TACKY::Copy>(v2, dst));
-        insts.push_back(std::make_shared<TACKY::Label>(endLabel));
+        insts.push_back(_arena.alloc<TACKY::Copy>(v2, dst));
+        insts.push_back(_arena.alloc<TACKY::Label>(endLabel));
     }
 
     return {
         insts,
-        std::make_shared<ExpResult>(PlainOperand{dst}),
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
     };
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitPostfix(const AST::BinaryOp &op, const std::shared_ptr<AST::Expression> &exp)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitPostfix(const AST::BinaryOp &op, AST::Expression *exp)
 {
-    /*  If LHS is a variable:
-            dst = lhs
-            lhs = lhs <op> 1
-        If LHS is a pointer:
-            dst = load(ptr)
-            tmp = dst <op> 1
-            store(tmp, ptr)
-
-        If LHS has a pointer type, we implement <op> with AddPtr
-        otherwise with Binary instruction
-    */
-
-    // define var for result - i.e. value of lvalue BEFORE incr or decr
-    auto dst = std::make_shared<TACKY::Var>(createTmp(exp->getDataType()));
-
-    // evaluate inner to get ExpResult
+    auto dst = _arena.alloc<TACKY::Var>(createTmp(exp->getDataType()));
     auto [innerEval, lval] = emitTackyForExp(exp);
 
-    /*  Helper to construct Binary or AddPtr instruction from operands, depending on type
-        Note that dst is destination of this instruction rather than the whole expression
-        (i.e. it's the lvalue we're updating, or a temporary we'll then store to that lvalue)
-    */
-    auto doOp = [this, exp](const AST::BinaryOp op, const std::shared_ptr<TACKY::Val> &src, const std::shared_ptr<TACKY::Val> &dst) -> std::shared_ptr<TACKY::Instruction>
+    auto doOp = [this, exp](const AST::BinaryOp op, TACKY::Val *src, TACKY::Val *dst) -> TACKY::Instruction *
     {
-        std::shared_ptr<TACKY::Constant> index = nullptr;
+        TACKY::Constant *index = nullptr;
 
         if (op == AST::BinaryOp::Add)
-            index = std::make_shared<TACKY::Constant>(mkConst(std::make_optional(Types::makeLongType()), 1));
+            index = _arena.alloc<TACKY::Constant>(mkConst(std::make_optional(Types::makeLongType()), 1));
         else if (op == AST::BinaryOp::Subtract)
-            index = std::make_shared<TACKY::Constant>(mkConst(std::make_optional(Types::makeLongType()), -1));
+            index = _arena.alloc<TACKY::Constant>(mkConst(std::make_optional(Types::makeLongType()), -1));
         else
             throw std::runtime_error("Internal error");
 
         if (Types::isPointerType(*exp->getDataType()))
-            return std::make_shared<TACKY::AddPtr>(src, index, getPtrScale(*exp->getDataType()), dst);
+            return _arena.alloc<TACKY::AddPtr>(src, index, getPtrScale(*exp->getDataType()), dst);
         else
         {
-            auto one = std::make_shared<TACKY::Constant>(mkConst(exp->getDataType(), 1));
-            return std::make_shared<TACKY::Binary>(convertBinop(op), src, one, dst);
+            auto one = _arena.alloc<TACKY::Constant>(mkConst(exp->getDataType(), 1));
+            return _arena.alloc<TACKY::Binary>(convertBinop(op), src, one, dst);
         }
     };
 
-    // copy result to dst and perform incr or decr
-    auto operInsts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto operInsts = std::vector<TACKY::Instruction *>{};
 
-    if (auto plainOperand = std::get_if<PlainOperand>(&(*lval)))
+    if (auto plainOperand = std::get_if<PlainOperand>(lval))
     {
-        /*
-            dst = v
-            v = v + 1 // v - 1
-        */
-        operInsts.push_back(std::make_shared<TACKY::Copy>(plainOperand->val, dst));
+        operInsts.push_back(_arena.alloc<TACKY::Copy>(plainOperand->val, dst));
         operInsts.push_back(doOp(op, plainOperand->val, plainOperand->val));
     }
-    else if (auto derefPtr = std::get_if<DereferencedPointer>(&(*lval)))
+    else if (auto derefPtr = std::get_if<DereferencedPointer>(lval))
     {
-        /*
-            dst = Load(p)
-            tmp = dst + 1 // dst - 1
-            Store(tmp, p)
-        */
-        auto tmp = std::make_shared<TACKY::Var>(createTmp(exp->getDataType()));
-        operInsts.push_back(std::make_shared<TACKY::Load>(derefPtr->val, dst));
+        auto tmp = _arena.alloc<TACKY::Var>(createTmp(exp->getDataType()));
+        operInsts.push_back(_arena.alloc<TACKY::Load>(derefPtr->val, dst));
         operInsts.push_back(doOp(op, dst, tmp));
-        operInsts.push_back(std::make_shared<TACKY::Store>(tmp, derefPtr->val));
+        operInsts.push_back(_arena.alloc<TACKY::Store>(tmp, derefPtr->val));
     }
-    else if (auto subObj = std::get_if<SubObject>(&(*lval)))
+    else if (auto subObj = std::get_if<SubObject>(lval))
     {
-        /*
-            dst = CopyFromOffset(base, offset)
-            tmp = dst + 1 // or dst - 1
-            CopyToOffset(tmp, base, offset)
-        */
-        auto tmp = std::make_shared<TACKY::Var>(createTmp(exp->getDataType()));
-        operInsts.push_back(std::make_shared<TACKY::CopyFromOffset>(subObj->base, subObj->offset, dst));
+        auto tmp = _arena.alloc<TACKY::Var>(createTmp(exp->getDataType()));
+        operInsts.push_back(_arena.alloc<TACKY::CopyFromOffset>(subObj->base, subObj->offset, dst));
         operInsts.push_back(doOp(op, dst, tmp));
-        operInsts.push_back(std::make_shared<TACKY::CopyToOffset>(tmp, subObj->base, subObj->offset));
+        operInsts.push_back(_arena.alloc<TACKY::CopyToOffset>(tmp, subObj->base, subObj->offset));
     }
 
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
     insts.insert(insts.end(), innerEval.begin(), innerEval.end());
     insts.insert(insts.end(), operInsts.begin(), operInsts.end());
 
     return {
         insts,
-        std::make_shared<ExpResult>(PlainOperand{dst}),
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
     };
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitCompoundExpression(const AST::BinaryOp &op, const std::shared_ptr<AST::Expression> &lhs, const std::shared_ptr<AST::Expression> &rhs, const std::optional<Types::DataType> &resultType)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitCompoundExpression(const AST::BinaryOp &op, AST::Expression *lhs, AST::Expression *rhs, const std::optional<Types::DataType> &resultType)
 {
-    /*
-        if LHS is var w/ same type as result:
-            lhs = lhs <op> rval
-        if LHS is a var w/ different type:
-            tmp = cast(lhs)
-            tmp = tmp <op> rval
-            lhs = cast(tmp)
-        if LHS is pointer w/ same type:
-            tmp = load(lhs_ptr)
-            tmp = tmp <op> rval
-            store(tmp, lhs_ptr)
-        if LHS is pointer w/ diff type:
-            tmp = load(lhs_ptr)
-            tmp2 = cast(tmp)
-            tmp2 = tmp2 <op> rval
-            tmp = cast(tmp2)
-            store(tmp, rhs_ptr)
-        if LHS is subobject w/ same type:
-            tmp = CopyFromOffset(lhs, offset)
-            tmp = tmp <op> rval
-            CopyToOffset(tmp, lhs, offset)
-        if LHS is suboject w/ different type:
-            tmp = CopyFromOffset(lhs, offset)
-            tmp2 = cast(tmp)
-            tmp2 = tmp2 <op> rval
-            tmp = cast(tmp2)
-            CopyToOffset(tmp, lhs, offset)
-    */
-
     auto lhsType = lhs->getDataType().value();
-    // evaluate LHS
     auto [evalLhs, _lhs] = emitTackyForExp(lhs);
-    // evaluate RHS - type checker already added conversion to common type if one is needed
     auto [evalRhs, _rhs] = emitTackyAndConvert(rhs);
-    /*
-        If LHS is a variable, we can update it directly.
-        If it's a dereferenced pointer, we need to load it into a temporary variable, operate on that, and then store it.
-    */
 
-    std::shared_ptr<TACKY::Val> dst = nullptr;
-    auto loadInst = std::vector<std::shared_ptr<TACKY::Instruction>>{};
-    auto storeInst = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    TACKY::Val *dst = nullptr;
+    auto loadInst = std::vector<TACKY::Instruction *>{};
+    auto storeInst = std::vector<TACKY::Instruction *>{};
 
-    if (auto plainOperand = std::get_if<PlainOperand>(&(*_lhs)))
+    if (auto plainOperand = std::get_if<PlainOperand>(_lhs))
     {
         dst = plainOperand->val;
     }
-    else if (auto derefPtr = std::get_if<DereferencedPointer>(&(*_lhs)))
+    else if (auto derefPtr = std::get_if<DereferencedPointer>(_lhs))
     {
-        dst = std::make_shared<TACKY::Var>(createTmp(lhsType));
-        loadInst.push_back(std::make_shared<TACKY::Load>(derefPtr->val, dst));
-        storeInst.push_back(std::make_shared<TACKY::Store>(dst, derefPtr->val));
+        dst = _arena.alloc<TACKY::Var>(createTmp(lhsType));
+        loadInst.push_back(_arena.alloc<TACKY::Load>(derefPtr->val, dst));
+        storeInst.push_back(_arena.alloc<TACKY::Store>(dst, derefPtr->val));
     }
-    else if (auto subObj = std::get_if<SubObject>(&(*_lhs)))
+    else if (auto subObj = std::get_if<SubObject>(_lhs))
     {
-        dst = std::make_shared<TACKY::Var>(createTmp(lhsType));
-        loadInst.push_back(std::make_shared<TACKY::CopyFromOffset>(subObj->base, subObj->offset, dst));
-        storeInst.push_back(std::make_shared<TACKY::CopyToOffset>(dst, subObj->base, subObj->offset));
+        dst = _arena.alloc<TACKY::Var>(createTmp(lhsType));
+        loadInst.push_back(_arena.alloc<TACKY::CopyFromOffset>(subObj->base, subObj->offset, dst));
+        storeInst.push_back(_arena.alloc<TACKY::CopyToOffset>(dst, subObj->base, subObj->offset));
     }
 
-    /*
-        If LHS type and result type are the same, we can operate on dst directly.
-        Otherwise, we need to cast dst to correct type before operation, then cast result
-        back and assign to dst
-    */
-    std::shared_ptr<TACKY::Val> resultVar = nullptr;
-    auto castTo = std::vector<std::shared_ptr<TACKY::Instruction>>{};
-    auto castFrom = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    TACKY::Val *resultVar = nullptr;
+    auto castTo = std::vector<TACKY::Instruction *>{};
+    auto castFrom = std::vector<TACKY::Instruction *>{};
 
     if (lhsType == resultType.value())
     {
@@ -586,7 +471,7 @@ TackyGen::emitCompoundExpression(const AST::BinaryOp &op, const std::shared_ptr<
     }
     else
     {
-        auto tmp = std::make_shared<TACKY::Var>(createTmp(resultType));
+        auto tmp = _arena.alloc<TACKY::Var>(createTmp(resultType));
         auto castLhsToTmp = getCastInst(dst, tmp, lhsType, resultType.value());
         auto castTmpToLhs = getCastInst(tmp, dst, resultType.value(), lhsType);
 
@@ -595,7 +480,7 @@ TackyGen::emitCompoundExpression(const AST::BinaryOp &op, const std::shared_ptr<
         castFrom.push_back(castTmpToLhs);
     }
 
-    auto doOperation = [this, resultType, op, resultVar, _rhs]() -> std::vector<std::shared_ptr<TACKY::Instruction>>
+    auto doOperation = [this, resultType, op, resultVar, _rhs]() -> std::vector<TACKY::Instruction *>
     {
         if (Types::isPointerType(*resultType))
         {
@@ -603,15 +488,15 @@ TackyGen::emitCompoundExpression(const AST::BinaryOp &op, const std::shared_ptr<
             if (op == AST::BinaryOp::Add)
             {
                 return {
-                    std::make_shared<TACKY::AddPtr>(resultVar, _rhs, scale, resultVar),
+                    _arena.alloc<TACKY::AddPtr>(resultVar, _rhs, scale, resultVar),
                 };
             }
             else if (op == AST::BinaryOp::Subtract)
             {
-                auto negatedIndex = std::make_shared<TACKY::Var>(createTmp(Types::makeLongType()));
+                auto negatedIndex = _arena.alloc<TACKY::Var>(createTmp(Types::makeLongType()));
                 return {
-                    std::make_shared<TACKY::Unary>(TACKY::UnaryOp::Negate, _rhs, negatedIndex),
-                    std::make_shared<TACKY::AddPtr>(resultVar, negatedIndex, scale, resultVar),
+                    _arena.alloc<TACKY::Unary>(TACKY::UnaryOp::Negate, _rhs, negatedIndex),
+                    _arena.alloc<TACKY::AddPtr>(resultVar, negatedIndex, scale, resultVar),
                 };
             }
             else
@@ -622,12 +507,12 @@ TackyGen::emitCompoundExpression(const AST::BinaryOp &op, const std::shared_ptr<
         else
         {
             return {
-                std::make_shared<TACKY::Binary>(convertBinop(op), resultVar, _rhs, resultVar),
+                _arena.alloc<TACKY::Binary>(convertBinop(op), resultVar, _rhs, resultVar),
             };
         }
     };
 
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
     auto operationInst = doOperation();
 
     insts.insert(insts.end(), evalLhs.begin(), evalLhs.end());
@@ -640,179 +525,19 @@ TackyGen::emitCompoundExpression(const AST::BinaryOp &op, const std::shared_ptr<
 
     return {
         insts,
-        std::make_shared<ExpResult>(PlainOperand{dst}),
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
     };
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitAndExp(const std::shared_ptr<AST::Binary> &binary)
-{
-    std::vector<std::shared_ptr<TACKY::Instruction>> innerEval{};
-
-    auto [innerEval1, v1] = emitTackyAndConvert(binary->getExp1());
-    auto [innerEval2, v2] = emitTackyAndConvert(binary->getExp2());
-
-    auto falseLabel = UniqueIds::makeLabel("and_false");
-    auto endLabel = UniqueIds::makeLabel("and_end");
-
-    auto dstName = createTmp(std::make_optional(Types::makeIntType()));
-    auto dst = std::make_shared<TACKY::Var>(dstName);
-
-    innerEval.insert(innerEval.end(), innerEval1.begin(), innerEval1.end());
-    innerEval.push_back(std::make_shared<TACKY::JumpIfZero>(v1, falseLabel));
-    innerEval.insert(innerEval.end(), innerEval2.begin(), innerEval2.end());
-    innerEval.push_back(std::make_shared<TACKY::JumpIfZero>(v2, falseLabel));
-    innerEval.push_back(std::make_shared<TACKY::Copy>(std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(1))), dst));
-    innerEval.push_back(std::make_shared<TACKY::Jump>(endLabel));
-    innerEval.push_back(std::make_shared<TACKY::Label>(falseLabel));
-    innerEval.push_back(std::make_shared<TACKY::Copy>(std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(0))), dst));
-    innerEval.push_back(std::make_shared<TACKY::Label>(endLabel));
-
-    return {
-        innerEval,
-        std::make_shared<ExpResult>(PlainOperand(dst)),
-    };
-}
-
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitOrExp(const std::shared_ptr<AST::Binary> &binary)
-{
-    std::vector<std::shared_ptr<TACKY::Instruction>> innerEval{};
-
-    auto [innerEval1, v1] = emitTackyAndConvert(binary->getExp1());
-    auto [innerEval2, v2] = emitTackyAndConvert(binary->getExp2());
-
-    auto trueLabel = UniqueIds::makeLabel("or_true");
-    auto endLabel = UniqueIds::makeLabel("or_end");
-
-    auto dstName = createTmp(std::make_optional(Types::makeIntType()));
-    auto dst = std::make_shared<TACKY::Var>(dstName);
-
-    innerEval.insert(innerEval.end(), innerEval1.begin(), innerEval1.end());
-    innerEval.push_back(std::make_shared<TACKY::JumpIfNotZero>(v1, trueLabel));
-    innerEval.insert(innerEval.end(), innerEval2.begin(), innerEval2.end());
-    innerEval.push_back(std::make_shared<TACKY::JumpIfNotZero>(v2, trueLabel));
-    innerEval.push_back(std::make_shared<TACKY::Copy>(std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(0))), dst));
-    innerEval.push_back(std::make_shared<TACKY::Jump>(endLabel));
-    innerEval.push_back(std::make_shared<TACKY::Label>(trueLabel));
-    innerEval.push_back(std::make_shared<TACKY::Copy>(std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(1))), dst));
-    innerEval.push_back(std::make_shared<TACKY::Label>(endLabel));
-
-    return {
-        innerEval,
-        std::make_shared<ExpResult>(PlainOperand(dst)),
-    };
-}
-
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitCastExp(const std::shared_ptr<AST::Cast> &cast)
-{
-    auto [innerEval, res] = emitTackyAndConvert(cast->getExp());
-    auto optSrcType = cast->getExp()->getDataType();
-    if (!optSrcType.has_value())
-        throw std::runtime_error("Internal error: Cast to funtion type");
-
-    if (optSrcType.value() == cast->getTargetType() || Types::isVoidType(cast->getTargetType()))
-    {
-        return {
-            innerEval,
-            std::make_shared<ExpResult>(PlainOperand(res)),
-        };
-    }
-
-    auto dstName = createTmp(cast->getTargetType());
-    auto dst = std::make_shared<TACKY::Var>(dstName);
-    auto castInst = getCastInst(res, dst, *optSrcType, cast->getTargetType());
-
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
-    insts.insert(insts.end(), innerEval.begin(), innerEval.end());
-    insts.push_back(castInst);
-
-    return {
-        insts,
-        std::make_shared<ExpResult>(PlainOperand(dst)),
-    };
-}
-
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitAssignment(const std::shared_ptr<AST::Expression> &lhs, const std::shared_ptr<AST::Expression> &rhs)
-{
-    auto [lhsInsts, lval] = emitTackyForExp(lhs);
-    auto [rhsInsts, rval] = emitTackyAndConvert(rhs);
-
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
-    insts.insert(insts.end(), lhsInsts.begin(), lhsInsts.end());
-    insts.insert(insts.end(), rhsInsts.begin(), rhsInsts.end());
-
-    if (auto plainOperand = std::get_if<PlainOperand>(&(*lval)))
-    {
-        insts.push_back(std::make_shared<TACKY::Copy>(rval, plainOperand->val));
-    }
-    else if (auto derefPtr = std::get_if<DereferencedPointer>(&(*lval)))
-    {
-        insts.push_back(std::make_shared<TACKY::Store>(rval, derefPtr->val));
-    }
-    else if (auto subObj = std::get_if<SubObject>(&(*lval)))
-    {
-        insts.push_back(std::make_shared<TACKY::CopyToOffset>(rval, subObj->base, subObj->offset));
-    }
-
-    return {
-        insts,
-        std::make_shared<ExpResult>(PlainOperand{rval}),
-    };
-}
-
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitUnaryExp(const std::shared_ptr<AST::Unary> &unary)
-{
-    auto [innerEval, src] = emitTackyAndConvert(unary->getExp());
-
-    auto dstName = createTmp(unary->getDataType());
-    auto dst = std::make_shared<TACKY::Var>(dstName);
-    auto op = convertUnop(unary->getOp());
-
-    innerEval.push_back(std::make_shared<TACKY::Unary>(op, src, dst));
-
-    return {
-        innerEval,
-        std::make_shared<ExpResult>(PlainOperand(dst)),
-    };
-}
-
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitBinaryExp(const std::shared_ptr<AST::Binary> &binary)
-{
-    std::vector<std::shared_ptr<TACKY::Instruction>> innerEval{};
-
-    auto [innerEval1, src1] = emitTackyAndConvert(binary->getExp1());
-    auto [innerEval2, src2] = emitTackyAndConvert(binary->getExp2());
-
-    innerEval.insert(innerEval.end(), innerEval1.begin(), innerEval1.end());
-    innerEval.insert(innerEval.end(), innerEval2.begin(), innerEval2.end());
-
-    auto dstName = createTmp(binary->getDataType());
-    auto dst = std::make_shared<TACKY::Var>(dstName);
-    auto tackyOp = convertBinop(binary->getOp());
-
-    innerEval.push_back(std::make_shared<TACKY::Binary>(tackyOp, src1, src2, dst));
-
-    return {
-        innerEval,
-        std::make_shared<ExpResult>(PlainOperand(dst)),
-    };
-}
-
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitPointerAddition(const Types::DataType &type, const std::shared_ptr<AST::Expression> &exp1, const std::shared_ptr<AST::Expression> &exp2)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitPointerAddition(const Types::DataType &type, AST::Expression *exp1, AST::Expression *exp2)
 {
     auto [eval1, v1] = emitTackyAndConvert(exp1);
     auto [eval2, v2] = emitTackyAndConvert(exp2);
     auto dstName = createTmp(std::make_optional(type));
-    auto dst = std::make_shared<TACKY::Var>(dstName);
+    auto dst = _arena.alloc<TACKY::Var>(dstName);
 
-    std::shared_ptr<TACKY::Val> ptr = nullptr;
-    std::shared_ptr<TACKY::Val> index = nullptr;
+    TACKY::Val *ptr = nullptr;
+    TACKY::Val *index = nullptr;
 
     if (type == *exp1->getDataType())
     {
@@ -826,64 +551,61 @@ TackyGen::emitPointerAddition(const Types::DataType &type, const std::shared_ptr
     }
 
     auto scale = getPtrScale(type);
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
 
     insts.insert(insts.end(), eval1.begin(), eval1.end());
     insts.insert(insts.end(), eval2.begin(), eval2.end());
-    insts.push_back(std::make_shared<TACKY::AddPtr>(ptr, index, scale, dst));
+    insts.push_back(_arena.alloc<TACKY::AddPtr>(ptr, index, scale, dst));
 
     return {
         insts,
-        std::make_shared<ExpResult>(PlainOperand(dst)),
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
     };
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitSubtractionFromPointer(const Types::DataType &type, const std::shared_ptr<AST::Expression> &ptrExp, const std::shared_ptr<AST::Expression> &indexExp)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitSubtractionFromPointer(const Types::DataType &type, AST::Expression *ptrExp, AST::Expression *indexExp)
 {
     auto [eval1, ptr] = emitTackyAndConvert(ptrExp);
     auto [eval2, index] = emitTackyAndConvert(indexExp);
     auto dstName = createTmp(std::make_optional(type));
-    auto dst = std::make_shared<TACKY::Var>(dstName);
-    auto negatedIndex = std::make_shared<TACKY::Var>(createTmp(Types::makeLongType()));
+    auto dst = _arena.alloc<TACKY::Var>(dstName);
+    auto negatedIndex = _arena.alloc<TACKY::Var>(createTmp(Types::makeLongType()));
     auto scale = getPtrScale(type);
 
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
     insts.insert(insts.end(), eval1.begin(), eval1.end());
     insts.insert(insts.end(), eval2.begin(), eval2.end());
-    insts.push_back(std::make_shared<TACKY::Unary>(TACKY::UnaryOp::Negate, index, negatedIndex));
-    insts.push_back(std::make_shared<TACKY::AddPtr>(ptr, negatedIndex, scale, dst));
+    insts.push_back(_arena.alloc<TACKY::Unary>(TACKY::UnaryOp::Negate, index, negatedIndex));
+    insts.push_back(_arena.alloc<TACKY::AddPtr>(ptr, negatedIndex, scale, dst));
 
     return {
         insts,
-        std::make_shared<ExpResult>(PlainOperand(dst)),
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
     };
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitPointerDiff(const Types::DataType &type, const std::shared_ptr<AST::Expression> &exp1, const std::shared_ptr<AST::Expression> &exp2)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitPointerDiff(const Types::DataType &type, AST::Expression *exp1, AST::Expression *exp2)
 {
     auto [eval1, v1] = emitTackyAndConvert(exp1);
     auto [eval2, v2] = emitTackyAndConvert(exp2);
-    auto ptrDiff = std::make_shared<TACKY::Var>(createTmp(Types::makeLongType()));
+    auto ptrDiff = _arena.alloc<TACKY::Var>(createTmp(Types::makeLongType()));
     auto dstName = createTmp(std::make_optional(type));
-    auto dst = std::make_shared<TACKY::Var>(dstName);
-    auto scale = std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(static_cast<int64_t>(getPtrScale(*exp1->getDataType())))));
+    auto dst = _arena.alloc<TACKY::Var>(dstName);
+    auto scale = _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(static_cast<int64_t>(getPtrScale(*exp1->getDataType())))));
 
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
     insts.insert(insts.end(), eval1.begin(), eval1.end());
     insts.insert(insts.end(), eval2.begin(), eval2.end());
-    insts.push_back(std::make_shared<TACKY::Binary>(TACKY::BinaryOp::Subtract, v1, v2, ptrDiff));
-    insts.push_back(std::make_shared<TACKY::Binary>(TACKY::BinaryOp::Divide, ptrDiff, scale, dst));
+    insts.push_back(_arena.alloc<TACKY::Binary>(TACKY::BinaryOp::Subtract, v1, v2, ptrDiff));
+    insts.push_back(_arena.alloc<TACKY::Binary>(TACKY::BinaryOp::Divide, ptrDiff, scale, dst));
 
     return {
         insts,
-        std::make_shared<ExpResult>(PlainOperand(dst)),
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
     };
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitDotOperator(const std::shared_ptr<AST::Dot> &dot)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitDotOperator(AST::Dot *dot)
 {
     auto t = dot->getDataType().value();
     auto strct = dot->getStructOrUnion();
@@ -892,16 +614,16 @@ TackyGen::emitDotOperator(const std::shared_ptr<AST::Dot> &dot)
     auto memberOffset = getMemberOffset(member, *strct->getDataType());
     auto [insts, innerObj] = emitTackyForExp(strct);
 
-    auto plainOper = std::get_if<PlainOperand>(&(*innerObj));
-    auto subObj = std::get_if<SubObject>(&(*innerObj));
-    auto derefPtr = std::get_if<DereferencedPointer>(&(*innerObj));
+    auto plainOper = std::get_if<PlainOperand>(innerObj);
+    auto subObj = std::get_if<SubObject>(innerObj);
+    auto derefPtr = std::get_if<DereferencedPointer>(innerObj);
 
     if (plainOper && plainOper->val->getType() == TACKY::NodeType::Var)
     {
-        auto v = std::static_pointer_cast<TACKY::Var>(plainOper->val)->getName();
+        auto v = static_cast<TACKY::Var *>(plainOper->val)->getName();
         return {
             insts,
-            std::make_shared<ExpResult>(SubObject(v, memberOffset)),
+            _arena.alloc<ExpResult>(SubObject{v, memberOffset}),
         };
     }
 
@@ -909,7 +631,7 @@ TackyGen::emitDotOperator(const std::shared_ptr<AST::Dot> &dot)
     {
         return {
             insts,
-            std::make_shared<ExpResult>(SubObject(subObj->base, subObj->offset + memberOffset)),
+            _arena.alloc<ExpResult>(SubObject{subObj->base, subObj->offset + memberOffset}),
         };
     }
 
@@ -924,27 +646,25 @@ TackyGen::emitDotOperator(const std::shared_ptr<AST::Dot> &dot)
         }
         else
         {
-            auto dst = std::make_shared<TACKY::Var>(
+            auto dst = _arena.alloc<TACKY::Var>(
                 createTmp(
                     std::make_optional(
                         Types::makePointerType(std::make_shared<Types::DataType>(t)))));
-            auto index = std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(memberOffset)));
-            auto addPtrInst = std::make_shared<TACKY::AddPtr>(derefPtr->val, index, 1, dst);
+            auto index = _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(memberOffset)));
+            auto addPtrInst = _arena.alloc<TACKY::AddPtr>(derefPtr->val, index, 1, dst);
             insts.push_back(addPtrInst);
 
             return {
                 insts,
-                std::make_shared<ExpResult>(DereferencedPointer(dst)),
+                _arena.alloc<ExpResult>(DereferencedPointer{dst}),
             };
         }
     }
 
-    // is PlainOperand(Constant):
     throw std::runtime_error("Internal error: found dot operator applied to constant");
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitArrowOperator(const std::shared_ptr<AST::Arrow> &arrow)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitArrowOperator(AST::Arrow *arrow)
 {
     auto t = arrow->getDataType().value();
     auto strct = arrow->getStructOrUnion();
@@ -957,36 +677,35 @@ TackyGen::emitArrowOperator(const std::shared_ptr<AST::Arrow> &arrow)
     {
         return {
             insts,
-            std::make_shared<ExpResult>(DereferencedPointer(ptr)),
+            _arena.alloc<ExpResult>(DereferencedPointer{ptr}),
         };
     }
     else
     {
-        auto dst = std::make_shared<TACKY::Var>(
+        auto dst = _arena.alloc<TACKY::Var>(
             createTmp(
                 std::make_optional(
                     Types::makePointerType(std::make_shared<Types::DataType>(t)))));
-        auto index = std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(memberOffset)));
-        auto addPtrInst = std::make_shared<TACKY::AddPtr>(ptr, index, 1, dst);
+        auto index = _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(memberOffset)));
+        auto addPtrInst = _arena.alloc<TACKY::AddPtr>(ptr, index, 1, dst);
         insts.push_back(addPtrInst);
 
         return {
             insts,
-            std::make_shared<ExpResult>(DereferencedPointer(dst)),
+            _arena.alloc<ExpResult>(DereferencedPointer{dst}),
         };
     }
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitSubscript(const std::shared_ptr<AST::Subscript> &subscript)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitSubscript(AST::Subscript *subscript)
 {
     auto [insts, result] = emitPointerAddition(Types::makePointerType(std::make_shared<Types::DataType>(*subscript->getDataType())), subscript->getExp1(), subscript->getExp2());
 
-    if (auto plainOperand = std::get_if<PlainOperand>(&(*result)))
+    if (auto plainOperand = std::get_if<PlainOperand>(result))
     {
         return {
             insts,
-            std::make_shared<ExpResult>(DereferencedPointer(plainOperand->val)),
+            _arena.alloc<ExpResult>(DereferencedPointer{plainOperand->val}),
         };
     }
     else
@@ -995,57 +714,54 @@ TackyGen::emitSubscript(const std::shared_ptr<AST::Subscript> &subscript)
     }
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitDereference(const std::shared_ptr<AST::Dereference> &dereference)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitDereference(AST::Dereference *dereference)
 {
     auto [insts, result] = emitTackyAndConvert(dereference->getInnerExp());
     return {
         insts,
-        std::make_shared<ExpResult>(DereferencedPointer(result)),
+        _arena.alloc<ExpResult>(DereferencedPointer{result}),
     };
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitAddrOf(const std::shared_ptr<AST::AddrOf> &addrOf)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitAddrOf(AST::AddrOf *addrOf)
 {
     auto [insts, result] = emitTackyForExp(addrOf->getInnerExp());
-    if (auto plainOperand = std::get_if<PlainOperand>(&(*result)))
+    if (auto plainOperand = std::get_if<PlainOperand>(result))
     {
-        auto dst = std::make_shared<TACKY::Var>(createTmp(addrOf->getDataType()));
+        auto dst = _arena.alloc<TACKY::Var>(createTmp(addrOf->getDataType()));
         insts.push_back(
-            std::make_shared<TACKY::GetAddress>(plainOperand->val, dst));
+            _arena.alloc<TACKY::GetAddress>(plainOperand->val, dst));
         return {
             insts,
-            std::make_shared<ExpResult>(PlainOperand(dst)),
+            _arena.alloc<ExpResult>(PlainOperand{dst}),
         };
     }
-    else if (auto derefPtr = std::get_if<DereferencedPointer>(&(*result)))
+    else if (auto derefPtr = std::get_if<DereferencedPointer>(result))
     {
         return {
             insts,
-            std::make_shared<ExpResult>(PlainOperand(derefPtr->val))};
+            _arena.alloc<ExpResult>(PlainOperand{derefPtr->val})};
     }
-    else if (auto subObj = std::get_if<SubObject>(&(*result)))
+    else if (auto subObj = std::get_if<SubObject>(result))
     {
-        auto dst = std::make_shared<TACKY::Var>(createTmp(addrOf->getDataType()));
-        auto getAddr = std::make_shared<TACKY::GetAddress>(std::make_shared<TACKY::Var>(subObj->base), dst);
+        auto dst = _arena.alloc<TACKY::Var>(createTmp(addrOf->getDataType()));
+        auto getAddr = _arena.alloc<TACKY::GetAddress>(_arena.alloc<TACKY::Var>(subObj->base), dst);
         insts.push_back(getAddr);
         if (subObj->offset == 0)
         {
-            // skip AddrPtr if offset is 0
             return {
                 insts,
-                std::make_shared<ExpResult>(PlainOperand(dst)),
+                _arena.alloc<ExpResult>(PlainOperand{dst}),
             };
         }
         else
         {
-            auto index = std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(subObj->offset)));
-            auto addPtr = std::make_shared<TACKY::AddPtr>(dst, index, 1, dst);
+            auto index = _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(subObj->offset)));
+            auto addPtr = _arena.alloc<TACKY::AddPtr>(dst, index, 1, dst);
             insts.push_back(addPtr);
             return {
                 insts,
-                std::make_shared<ExpResult>(PlainOperand(dst)),
+                _arena.alloc<ExpResult>(PlainOperand{dst}),
             };
         }
     }
@@ -1053,30 +769,182 @@ TackyGen::emitAddrOf(const std::shared_ptr<AST::AddrOf> &addrOf)
     throw std::runtime_error("Internal error: Invalid expression for address of");
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<TACKY::Val>>
-TackyGen::emitTackyAndConvert(const std::shared_ptr<AST::Expression> &exp)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitAndExp(AST::Binary *binary)
+{
+    std::vector<TACKY::Instruction *> innerEval{};
+
+    auto [innerEval1, v1] = emitTackyAndConvert(binary->getExp1());
+    auto [innerEval2, v2] = emitTackyAndConvert(binary->getExp2());
+
+    auto falseLabel = UniqueIds::makeLabel("and_false");
+    auto endLabel = UniqueIds::makeLabel("and_end");
+
+    auto dstName = createTmp(std::make_optional(Types::makeIntType()));
+    auto dst = _arena.alloc<TACKY::Var>(dstName);
+
+    innerEval.insert(innerEval.end(), innerEval1.begin(), innerEval1.end());
+    innerEval.push_back(_arena.alloc<TACKY::JumpIfZero>(v1, falseLabel));
+    innerEval.insert(innerEval.end(), innerEval2.begin(), innerEval2.end());
+    innerEval.push_back(_arena.alloc<TACKY::JumpIfZero>(v2, falseLabel));
+    innerEval.push_back(_arena.alloc<TACKY::Copy>(_arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(1))), dst));
+    innerEval.push_back(_arena.alloc<TACKY::Jump>(endLabel));
+    innerEval.push_back(_arena.alloc<TACKY::Label>(falseLabel));
+    innerEval.push_back(_arena.alloc<TACKY::Copy>(_arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(0))), dst));
+    innerEval.push_back(_arena.alloc<TACKY::Label>(endLabel));
+
+    return {
+        innerEval,
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
+    };
+}
+
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitOrExp(AST::Binary *binary)
+{
+    std::vector<TACKY::Instruction *> innerEval{};
+
+    auto [innerEval1, v1] = emitTackyAndConvert(binary->getExp1());
+    auto [innerEval2, v2] = emitTackyAndConvert(binary->getExp2());
+
+    auto trueLabel = UniqueIds::makeLabel("or_true");
+    auto endLabel = UniqueIds::makeLabel("or_end");
+
+    auto dstName = createTmp(std::make_optional(Types::makeIntType()));
+    auto dst = _arena.alloc<TACKY::Var>(dstName);
+
+    innerEval.insert(innerEval.end(), innerEval1.begin(), innerEval1.end());
+    innerEval.push_back(_arena.alloc<TACKY::JumpIfNotZero>(v1, trueLabel));
+    innerEval.insert(innerEval.end(), innerEval2.begin(), innerEval2.end());
+    innerEval.push_back(_arena.alloc<TACKY::JumpIfNotZero>(v2, trueLabel));
+    innerEval.push_back(_arena.alloc<TACKY::Copy>(_arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(0))), dst));
+    innerEval.push_back(_arena.alloc<TACKY::Jump>(endLabel));
+    innerEval.push_back(_arena.alloc<TACKY::Label>(trueLabel));
+    innerEval.push_back(_arena.alloc<TACKY::Copy>(_arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(1))), dst));
+    innerEval.push_back(_arena.alloc<TACKY::Label>(endLabel));
+
+    return {
+        innerEval,
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
+    };
+}
+
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitCastExp(AST::Cast *cast)
+{
+    auto [innerEval, res] = emitTackyAndConvert(cast->getExp());
+    auto optSrcType = cast->getExp()->getDataType();
+    if (!optSrcType.has_value())
+        throw std::runtime_error("Internal error: Cast to funtion type");
+
+    if (optSrcType.value() == cast->getTargetType() || Types::isVoidType(cast->getTargetType()))
+    {
+        return {
+            innerEval,
+            _arena.alloc<ExpResult>(PlainOperand{res}),
+        };
+    }
+
+    auto dstName = createTmp(cast->getTargetType());
+    auto dst = _arena.alloc<TACKY::Var>(dstName);
+    auto castInst = getCastInst(res, dst, *optSrcType, cast->getTargetType());
+
+    auto insts = std::vector<TACKY::Instruction *>{};
+    insts.insert(insts.end(), innerEval.begin(), innerEval.end());
+    insts.push_back(castInst);
+
+    return {
+        insts,
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
+    };
+}
+
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitAssignment(AST::Expression *lhs, AST::Expression *rhs)
+{
+    auto [lhsInsts, lval] = emitTackyForExp(lhs);
+    auto [rhsInsts, rval] = emitTackyAndConvert(rhs);
+
+    auto insts = std::vector<TACKY::Instruction *>{};
+    insts.insert(insts.end(), lhsInsts.begin(), lhsInsts.end());
+    insts.insert(insts.end(), rhsInsts.begin(), rhsInsts.end());
+
+    if (auto plainOperand = std::get_if<PlainOperand>(lval))
+    {
+        insts.push_back(_arena.alloc<TACKY::Copy>(rval, plainOperand->val));
+    }
+    else if (auto derefPtr = std::get_if<DereferencedPointer>(lval))
+    {
+        insts.push_back(_arena.alloc<TACKY::Store>(rval, derefPtr->val));
+    }
+    else if (auto subObj = std::get_if<SubObject>(lval))
+    {
+        insts.push_back(_arena.alloc<TACKY::CopyToOffset>(rval, subObj->base, subObj->offset));
+    }
+
+    return {
+        insts,
+        _arena.alloc<ExpResult>(PlainOperand{rval}),
+    };
+}
+
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitUnaryExp(AST::Unary *unary)
+{
+    auto [innerEval, src] = emitTackyAndConvert(unary->getExp());
+
+    auto dstName = createTmp(unary->getDataType());
+    auto dst = _arena.alloc<TACKY::Var>(dstName);
+    auto op = convertUnop(unary->getOp());
+
+    innerEval.push_back(_arena.alloc<TACKY::Unary>(op, src, dst));
+
+    return {
+        innerEval,
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
+    };
+}
+
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitBinaryExp(AST::Binary *binary)
+{
+    std::vector<TACKY::Instruction *> innerEval{};
+
+    auto [innerEval1, src1] = emitTackyAndConvert(binary->getExp1());
+    auto [innerEval2, src2] = emitTackyAndConvert(binary->getExp2());
+
+    innerEval.insert(innerEval.end(), innerEval1.begin(), innerEval1.end());
+    innerEval.insert(innerEval.end(), innerEval2.begin(), innerEval2.end());
+
+    auto dstName = createTmp(binary->getDataType());
+    auto dst = _arena.alloc<TACKY::Var>(dstName);
+    auto tackyOp = convertBinop(binary->getOp());
+
+    innerEval.push_back(_arena.alloc<TACKY::Binary>(tackyOp, src1, src2, dst));
+
+    return {
+        innerEval,
+        _arena.alloc<ExpResult>(PlainOperand{dst}),
+    };
+}
+
+std::pair<std::vector<TACKY::Instruction *>, TACKY::Val *> TackyGen::emitTackyAndConvert(AST::Expression *exp)
 {
     auto [insts, result] = emitTackyForExp(exp);
-    if (auto plainOperand = std::get_if<PlainOperand>(&(*result)))
+    if (auto plainOperand = std::get_if<PlainOperand>(result))
     {
         return {
             insts,
             plainOperand->val,
         };
     }
-    else if (auto derefPtr = std::get_if<DereferencedPointer>(&(*result)))
+    else if (auto derefPtr = std::get_if<DereferencedPointer>(result))
     {
-        auto dst = std::make_shared<TACKY::Var>(createTmp(exp->getDataType()));
-        insts.push_back(std::make_shared<TACKY::Load>(derefPtr->val, dst));
+        auto dst = _arena.alloc<TACKY::Var>(createTmp(exp->getDataType()));
+        insts.push_back(_arena.alloc<TACKY::Load>(derefPtr->val, dst));
         return {
             insts,
             dst,
         };
     }
-    else if (auto subObj = std::get_if<SubObject>(&(*result)))
+    else if (auto subObj = std::get_if<SubObject>(result))
     {
-        auto dst = std::make_shared<TACKY::Var>(createTmp(exp->getDataType()));
-        insts.push_back(std::make_shared<TACKY::CopyFromOffset>(subObj->base, subObj->offset, dst));
+        auto dst = _arena.alloc<TACKY::Var>(createTmp(exp->getDataType()));
+        insts.push_back(_arena.alloc<TACKY::CopyFromOffset>(subObj->base, subObj->offset, dst));
         return {
             insts,
             dst,
@@ -1086,8 +954,7 @@ TackyGen::emitTackyAndConvert(const std::shared_ptr<AST::Expression> &exp)
     throw std::runtime_error("Internal error: Invalid expression for emitTackyAndConvert");
 }
 
-std::pair<std::vector<std::shared_ptr<TACKY::Instruction>>, std::shared_ptr<ExpResult>>
-TackyGen::emitTackyForExp(const std::shared_ptr<AST::Expression> &exp)
+std::pair<std::vector<TACKY::Instruction *>, ExpResult *> TackyGen::emitTackyForExp(AST::Expression *exp)
 {
     switch (exp->getType())
     {
@@ -1095,28 +962,28 @@ TackyGen::emitTackyForExp(const std::shared_ptr<AST::Expression> &exp)
     {
         return {
             {},
-            std::make_shared<ExpResult>(PlainOperand(std::make_shared<TACKY::Constant>(std::dynamic_pointer_cast<AST::Constant>(exp)->getConst())))};
+            _arena.alloc<ExpResult>(PlainOperand{_arena.alloc<TACKY::Constant>(dynamic_cast<AST::Constant *>(exp)->getConst())})};
     }
     case AST::NodeType::Var:
     {
         return {
             {},
-            std::make_shared<ExpResult>(PlainOperand(std::make_shared<TACKY::Var>(std::dynamic_pointer_cast<AST::Var>(exp)->getName()))),
+            _arena.alloc<ExpResult>(PlainOperand{_arena.alloc<TACKY::Var>(dynamic_cast<AST::Var *>(exp)->getName())}),
         };
     }
     case AST::NodeType::String:
     {
-        auto string = std::dynamic_pointer_cast<AST::String>(exp);
+        auto string = dynamic_cast<AST::String *>(exp);
         auto strId = _symbolTable.addString(string->getStr());
 
         return {
             {},
-            std::make_shared<ExpResult>(PlainOperand(std::make_shared<TACKY::Var>(strId))),
+            _arena.alloc<ExpResult>(PlainOperand{_arena.alloc<TACKY::Var>(strId)}),
         };
     }
     case AST::NodeType::Unary:
     {
-        auto unary = std::dynamic_pointer_cast<AST::Unary>(exp);
+        auto unary = dynamic_cast<AST::Unary *>(exp);
 
         switch (unary->getOp())
         {
@@ -1137,10 +1004,10 @@ TackyGen::emitTackyForExp(const std::shared_ptr<AST::Expression> &exp)
         }
     }
     case AST::NodeType::Cast:
-        return emitCastExp(std::dynamic_pointer_cast<AST::Cast>(exp));
+        return emitCastExp(dynamic_cast<AST::Cast *>(exp));
     case AST::NodeType::Binary:
     {
-        auto binary = std::dynamic_pointer_cast<AST::Binary>(exp);
+        auto binary = dynamic_cast<AST::Binary *>(exp);
         switch (binary->getOp())
         {
         case AST::BinaryOp::And:
@@ -1167,78 +1034,77 @@ TackyGen::emitTackyForExp(const std::shared_ptr<AST::Expression> &exp)
     }
     case AST::NodeType::Assignment:
     {
-        auto assignment = std::dynamic_pointer_cast<AST::Assignment>(exp);
+        auto assignment = dynamic_cast<AST::Assignment *>(exp);
         return emitAssignment(assignment->getLeftExp(), assignment->getRightExp());
     }
 
     case AST::NodeType::CompoundAssignment:
     {
-        auto compoundAssignment = std::dynamic_pointer_cast<AST::CompoundAssignment>(exp);
+        auto compoundAssignment = dynamic_cast<AST::CompoundAssignment *>(exp);
         return emitCompoundExpression(compoundAssignment->getOp(), compoundAssignment->getLeftExp(), compoundAssignment->getRightExp(), compoundAssignment->getResultType());
     }
     case AST::NodeType::PostfixIncr:
     {
-        auto postfixIncr = std::dynamic_pointer_cast<AST::PostfixIncr>(exp);
+        auto postfixIncr = dynamic_cast<AST::PostfixIncr *>(exp);
         return emitPostfix(AST::BinaryOp::Add, postfixIncr->getExp());
     }
     case AST::NodeType::PostfixDecr:
     {
-        auto postfixDecr = std::dynamic_pointer_cast<AST::PostfixDecr>(exp);
+        auto postfixDecr = dynamic_cast<AST::PostfixDecr *>(exp);
         return emitPostfix(AST::BinaryOp::Subtract, postfixDecr->getExp());
     }
     case AST::NodeType::Conditional:
     {
-        return emitConditionalExp(std::dynamic_pointer_cast<AST::Conditional>(exp));
+        return emitConditionalExp(dynamic_cast<AST::Conditional *>(exp));
     }
     case AST::NodeType::FunctionCall:
     {
-        return emitFunCall(std::dynamic_pointer_cast<AST::FunctionCall>(exp));
+        return emitFunCall(dynamic_cast<AST::FunctionCall *>(exp));
     }
     case AST::NodeType::Dereference:
     {
-        return emitDereference(std::dynamic_pointer_cast<AST::Dereference>(exp));
+        return emitDereference(dynamic_cast<AST::Dereference *>(exp));
     }
     case AST::NodeType::AddrOf:
     {
-        return emitAddrOf(std::dynamic_pointer_cast<AST::AddrOf>(exp));
+        return emitAddrOf(dynamic_cast<AST::AddrOf *>(exp));
     }
     case AST::NodeType::Subscript:
     {
-        return emitSubscript(std::dynamic_pointer_cast<AST::Subscript>(exp));
+        return emitSubscript(dynamic_cast<AST::Subscript *>(exp));
     }
     case AST::NodeType::SizeOfT:
     {
         return {
-            std::vector<std::shared_ptr<TACKY::Instruction>>{},
-            std::make_shared<ExpResult>(PlainOperand(evalSize(*std::dynamic_pointer_cast<AST::SizeOfT>(exp)->getTypeName()))),
+            std::vector<TACKY::Instruction *>{},
+            _arena.alloc<ExpResult>(PlainOperand{evalSize(*dynamic_cast<AST::SizeOfT *>(exp)->getTypeName())}),
         };
     }
     case AST::NodeType::SizeOf:
     {
         return {
-            std::vector<std::shared_ptr<TACKY::Instruction>>{},
-            std::make_shared<ExpResult>(PlainOperand(evalSize(*std::dynamic_pointer_cast<AST::SizeOf>(exp)->getInnerExp()->getDataType()))),
+            std::vector<TACKY::Instruction *>{},
+            _arena.alloc<ExpResult>(PlainOperand{evalSize(*dynamic_cast<AST::SizeOf *>(exp)->getInnerExp()->getDataType())}),
         };
     }
     case AST::NodeType::Dot:
     {
-        return emitDotOperator(std::dynamic_pointer_cast<AST::Dot>(exp));
+        return emitDotOperator(dynamic_cast<AST::Dot *>(exp));
     }
     case AST::NodeType::Arrow:
     {
-        return emitArrowOperator(std::dynamic_pointer_cast<AST::Arrow>(exp));
+        return emitArrowOperator(dynamic_cast<AST::Arrow *>(exp));
     }
     default:
         throw std::invalid_argument("Internal error: Invalid expression");
     }
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitTackyForIfStatement(const std::shared_ptr<AST::If> &ifStmt)
+std::vector<TACKY::Instruction *> TackyGen::emitTackyForIfStatement(AST::If *ifStmt)
 {
-    std::vector<std::shared_ptr<TACKY::Instruction>> insts{};
+    std::vector<TACKY::Instruction *> insts{};
 
-    if (!ifStmt->getOptElseClause().has_value())
+    if (ifStmt->getElseClause() == nullptr)
     {
         auto endLabel = UniqueIds::makeLabel("if_end");
 
@@ -1246,9 +1112,9 @@ TackyGen::emitTackyForIfStatement(const std::shared_ptr<AST::If> &ifStmt)
         auto evalThen = emitTackyForStatement(ifStmt->getThenClause());
 
         insts.insert(insts.end(), evalCond.begin(), evalCond.end());
-        insts.push_back(std::make_shared<TACKY::JumpIfZero>(c, endLabel));
+        insts.push_back(_arena.alloc<TACKY::JumpIfZero>(c, endLabel));
         insts.insert(insts.end(), evalThen.begin(), evalThen.end());
-        insts.push_back(std::make_shared<TACKY::Label>(endLabel));
+        insts.push_back(_arena.alloc<TACKY::Label>(endLabel));
     }
     else
     {
@@ -1257,26 +1123,25 @@ TackyGen::emitTackyForIfStatement(const std::shared_ptr<AST::If> &ifStmt)
 
         auto [evalCond, c] = emitTackyAndConvert(ifStmt->getCondition());
         auto evalThen = emitTackyForStatement(ifStmt->getThenClause());
-        auto evalElse = emitTackyForStatement(ifStmt->getOptElseClause().value());
+        auto evalElse = emitTackyForStatement(ifStmt->getElseClause());
 
         insts.insert(insts.end(), evalCond.begin(), evalCond.end());
-        insts.push_back(std::make_shared<TACKY::JumpIfZero>(c, elseLabel));
+        insts.push_back(_arena.alloc<TACKY::JumpIfZero>(c, elseLabel));
         insts.insert(insts.end(), evalThen.begin(), evalThen.end());
-        insts.push_back(std::make_shared<TACKY::Jump>(endLabel));
-        insts.push_back(std::make_shared<TACKY::Label>(elseLabel));
+        insts.push_back(_arena.alloc<TACKY::Jump>(endLabel));
+        insts.push_back(_arena.alloc<TACKY::Label>(elseLabel));
         insts.insert(insts.end(), evalElse.begin(), evalElse.end());
-        insts.push_back(std::make_shared<TACKY::Label>(endLabel));
+        insts.push_back(_arena.alloc<TACKY::Label>(endLabel));
     }
 
     return insts;
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitTackyForSwitch(const std::shared_ptr<AST::Switch> &switchStmt)
+std::vector<TACKY::Instruction *> TackyGen::emitTackyForSwitch(AST::Switch *switchStmt)
 {
     auto brkLabel = breakLabel(switchStmt->getId());
     auto [evalControl, c] = emitTackyAndConvert(switchStmt->getControl());
-    auto cmpResult = std::make_shared<TACKY::Var>(createTmp(switchStmt->getControl()->getDataType()));
+    auto cmpResult = _arena.alloc<TACKY::Var>(createTmp(switchStmt->getControl()->getDataType()));
 
     if (!switchStmt->getOptCases().has_value())
     {
@@ -1285,22 +1150,22 @@ TackyGen::emitTackyForSwitch(const std::shared_ptr<AST::Switch> &switchStmt)
 
     auto cases = switchStmt->getOptCases().value();
 
-    std::vector<std::shared_ptr<TACKY::Instruction>> jumpToCases{};
+    std::vector<TACKY::Instruction *> jumpToCases{};
 
     std::optional<std::string> defaultCaseId = std::nullopt;
     for (const auto &[key, id] : cases)
     {
-        if (key.has_value()) // It's a case statement
+        if (key != nullptr) // It's a case statement
         {
             jumpToCases.push_back(
-                std::make_shared<TACKY::Binary>(
+                _arena.alloc<TACKY::Binary>(
                     TACKY::BinaryOp::Equal,
-                    std::make_shared<TACKY::Constant>(key.value()),
+                    _arena.alloc<TACKY::Constant>(key),
                     c,
                     cmpResult));
 
             jumpToCases.push_back(
-                std::make_shared<TACKY::JumpIfNotZero>(cmpResult, id));
+                _arena.alloc<TACKY::JumpIfNotZero>(cmpResult, id));
         }
         else
         {
@@ -1309,68 +1174,67 @@ TackyGen::emitTackyForSwitch(const std::shared_ptr<AST::Switch> &switchStmt)
         }
     }
 
-    std::shared_ptr<TACKY::Instruction> defaultTacky;
+    TACKY::Instruction *defaultTacky = nullptr;
 
     if (defaultCaseId.has_value())
-        defaultTacky = std::make_shared<TACKY::Jump>(defaultCaseId.value());
+        defaultTacky = _arena.alloc<TACKY::Jump>(defaultCaseId.value());
 
     auto bodyTacky = emitTackyForStatement(switchStmt->getBody());
 
-    std::vector<std::shared_ptr<TACKY::Instruction>> insts{};
+    std::vector<TACKY::Instruction *> insts{};
 
     insts.insert(insts.end(), evalControl.begin(), evalControl.end());
     insts.insert(insts.end(), jumpToCases.begin(), jumpToCases.end());
-    if (defaultTacky)
+    if (defaultTacky != nullptr)
         insts.push_back(defaultTacky);
-    insts.push_back(std::make_shared<TACKY::Jump>(brkLabel));
+    insts.push_back(_arena.alloc<TACKY::Jump>(brkLabel));
     insts.insert(insts.end(), bodyTacky.begin(), bodyTacky.end());
-    insts.push_back(std::make_shared<TACKY::Label>(brkLabel));
+    insts.push_back(_arena.alloc<TACKY::Label>(brkLabel));
 
     return insts;
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitTackyForStatement(const std::shared_ptr<AST::Statement> &stmt)
+std::vector<TACKY::Instruction *> TackyGen::emitTackyForStatement(AST::Statement *stmt)
 {
     switch (stmt->getType())
     {
     case AST::NodeType::Return:
     {
-        auto returnStmt = std::dynamic_pointer_cast<AST::Return>(stmt);
+        auto returnStmt = dynamic_cast<AST::Return *>(stmt);
 
-        std::vector<std::shared_ptr<TACKY::Instruction>> insts{};
-        std::optional<std::shared_ptr<TACKY::Val>> val;
+        std::vector<TACKY::Instruction *> insts{};
+        TACKY::Val *val = nullptr;
 
-        if (returnStmt->getOptValue().has_value())
+        if (returnStmt->getValue() != nullptr)
         {
-            auto [evalExp, v] = emitTackyAndConvert(returnStmt->getOptValue().value());
+            auto [evalExp, v] = emitTackyAndConvert(returnStmt->getValue());
             insts = evalExp;
-            val = std::make_optional(v);
+            val = v;
         }
         else
         {
             insts = {};
-            val = std::nullopt;
+            val = nullptr;
         }
 
-        insts.push_back(std::make_shared<TACKY::Return>(val));
+        insts.push_back(_arena.alloc<TACKY::Return>(val));
         return insts;
     }
     case AST::NodeType::ExpressionStmt:
     {
-        auto [insts, _] = emitTackyForExp(std::dynamic_pointer_cast<AST::ExpressionStmt>(stmt)->getExp()); // Discard the evaluated v destination, we only care the side effect
+        auto [insts, _] = emitTackyForExp(dynamic_cast<AST::ExpressionStmt *>(stmt)->getExp()); // Discard the evaluated v destination, we only care the side effect
         return insts;
     }
     case AST::NodeType::If:
     {
-        return emitTackyForIfStatement(std::dynamic_pointer_cast<AST::If>(stmt));
+        return emitTackyForIfStatement(dynamic_cast<AST::If *>(stmt));
     }
     case AST::NodeType::Compound:
     {
-        auto compoundStmt = std::dynamic_pointer_cast<AST::Compound>(stmt);
-        auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+        auto compoundStmt = dynamic_cast<AST::Compound *>(stmt);
+        auto insts = std::vector<TACKY::Instruction *>{};
 
-        for (auto &blockItem : compoundStmt->getBlock())
+        for (auto blockItem : compoundStmt->getBlock())
         {
             auto innerInsts = emitTackyForBlockItem(blockItem);
             insts.insert(insts.end(), innerInsts.begin(), innerInsts.end());
@@ -1380,53 +1244,53 @@ TackyGen::emitTackyForStatement(const std::shared_ptr<AST::Statement> &stmt)
     }
     case AST::NodeType::LabeledStatement:
     {
-        auto labeledStmt = std::dynamic_pointer_cast<AST::LabeledStatement>(stmt);
+        auto labeledStmt = dynamic_cast<AST::LabeledStatement *>(stmt);
 
         auto insts = emitTackyForStatement(labeledStmt->getStatement());
-        insts.insert(insts.begin(), std::make_shared<TACKY::Label>(labeledStmt->getLabel()));
+        insts.insert(insts.begin(), _arena.alloc<TACKY::Label>(labeledStmt->getLabel()));
 
         return insts;
     }
     case AST::NodeType::Goto:
     {
         return {
-            std::make_shared<TACKY::Jump>(std::dynamic_pointer_cast<AST::Goto>(stmt)->getLabel()),
+            _arena.alloc<TACKY::Jump>(dynamic_cast<AST::Goto *>(stmt)->getLabel()),
         };
     }
     case AST::NodeType::Break:
     {
         return {
-            std::make_shared<TACKY::Jump>(breakLabel(std::dynamic_pointer_cast<AST::Break>(stmt)->getId())),
+            _arena.alloc<TACKY::Jump>(breakLabel(dynamic_cast<AST::Break *>(stmt)->getId())),
         };
     }
     case AST::NodeType::Continue:
     {
         return {
-            std::make_shared<TACKY::Jump>(continueLabel(std::dynamic_pointer_cast<AST::Continue>(stmt)->getId())),
+            _arena.alloc<TACKY::Jump>(continueLabel(dynamic_cast<AST::Continue *>(stmt)->getId())),
         };
     }
     case AST::NodeType::While:
     {
-        return emitTackyForWhileLoop(std::dynamic_pointer_cast<AST::While>(stmt));
+        return emitTackyForWhileLoop(dynamic_cast<AST::While *>(stmt));
     }
     case AST::NodeType::DoWhile:
     {
-        return emitTackyForDoLoop(std::dynamic_pointer_cast<AST::DoWhile>(stmt));
+        return emitTackyForDoLoop(dynamic_cast<AST::DoWhile *>(stmt));
     }
     case AST::NodeType::For:
     {
-        return emitTackyForForLoop(std::dynamic_pointer_cast<AST::For>(stmt));
+        return emitTackyForForLoop(dynamic_cast<AST::For *>(stmt));
     }
     case AST::NodeType::Switch:
     {
-        return emitTackyForSwitch(std::dynamic_pointer_cast<AST::Switch>(stmt));
+        return emitTackyForSwitch(dynamic_cast<AST::Switch *>(stmt));
     }
     case AST::NodeType::Case:
     {
-        auto caseStmt = std::dynamic_pointer_cast<AST::Case>(stmt);
-        auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+        auto caseStmt = dynamic_cast<AST::Case *>(stmt);
+        auto insts = std::vector<TACKY::Instruction *>{};
 
-        insts.push_back(std::make_shared<TACKY::Label>(caseStmt->getId()));
+        insts.push_back(_arena.alloc<TACKY::Label>(caseStmt->getId()));
         auto innerInsts = emitTackyForStatement(caseStmt->getBody());
         insts.insert(insts.end(), innerInsts.begin(), innerInsts.end());
 
@@ -1434,10 +1298,10 @@ TackyGen::emitTackyForStatement(const std::shared_ptr<AST::Statement> &stmt)
     }
     case AST::NodeType::Default:
     {
-        auto defaultStmt = std::dynamic_pointer_cast<AST::Default>(stmt);
-        auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+        auto defaultStmt = dynamic_cast<AST::Default *>(stmt);
+        auto insts = std::vector<TACKY::Instruction *>{};
 
-        insts.push_back(std::make_shared<TACKY::Label>(defaultStmt->getId()));
+        insts.push_back(_arena.alloc<TACKY::Label>(defaultStmt->getId()));
         auto innerInsts = emitTackyForStatement(defaultStmt->getBody());
         insts.insert(insts.end(), innerInsts.begin(), innerInsts.end());
 
@@ -1452,10 +1316,9 @@ TackyGen::emitTackyForStatement(const std::shared_ptr<AST::Statement> &stmt)
     }
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitStringInit(const std::string &s, const std::string &dst, int offset)
+std::vector<TACKY::Instruction *> TackyGen::emitStringInit(const std::string &s, const std::string &dst, int offset)
 {
-    std::vector<std::shared_ptr<TACKY::Instruction>> insts;
+    std::vector<TACKY::Instruction *> insts;
     size_t len_s = s.size();
     size_t i = 0;
 
@@ -1470,9 +1333,8 @@ TackyGen::emitStringInit(const std::string &s, const std::string &dst, int offse
                 l |= (static_cast<uint64_t>(static_cast<unsigned char>(s[i + j])) << (8 * j));
             }
             insts.push_back(
-                std::make_shared<TACKY::CopyToOffset>(
-                    std::make_shared<TACKY::Constant>(
-                        std::make_shared<Constants::Const>(Constants::makeConstLong(static_cast<int64_t>(l)))),
+                _arena.alloc<TACKY::CopyToOffset>(
+                    _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstLong(static_cast<int64_t>(l)))),
                     dst,
                     offset + static_cast<int>(i)));
             i += 8;
@@ -1486,9 +1348,8 @@ TackyGen::emitStringInit(const std::string &s, const std::string &dst, int offse
                 val |= (static_cast<uint32_t>(static_cast<unsigned char>(s[i + j])) << (8 * j));
             }
             insts.push_back(
-                std::make_shared<TACKY::CopyToOffset>(
-                    std::make_shared<TACKY::Constant>(
-                        std::make_shared<Constants::Const>(Constants::makeConstInt(static_cast<int32_t>(val)))),
+                _arena.alloc<TACKY::CopyToOffset>(
+                    _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(static_cast<int32_t>(val)))),
                     dst,
                     offset + static_cast<int>(i)));
             i += 4;
@@ -1498,9 +1359,8 @@ TackyGen::emitStringInit(const std::string &s, const std::string &dst, int offse
             // Single char
             int8_t c = static_cast<int8_t>(s[i]);
             insts.push_back(
-                std::make_shared<TACKY::CopyToOffset>(
-                    std::make_shared<TACKY::Constant>(
-                        std::make_shared<Constants::Const>(Constants::makeConstChar(c))),
+                _arena.alloc<TACKY::CopyToOffset>(
+                    _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstChar(c))),
                     dst,
                     offset + static_cast<int>(i)));
             i += 1;
@@ -1510,14 +1370,13 @@ TackyGen::emitStringInit(const std::string &s, const std::string &dst, int offse
     return insts;
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitCompoundInit(const std::shared_ptr<AST::Initializer> &init, const std::string &name, ssize_t offset)
+std::vector<TACKY::Instruction *> TackyGen::emitCompoundInit(AST::Initializer *init, const std::string &name, ssize_t offset)
 {
-    if (auto singleInit = std::dynamic_pointer_cast<AST::SingleInit>(init))
+    if (auto singleInit = dynamic_cast<AST::SingleInit *>(init))
     {
         if (singleInit->getExp()->getType() == AST::NodeType::String && Types::isArrayType(singleInit->getDataType().value()))
         {
-            auto string = std::dynamic_pointer_cast<AST::String>(singleInit->getExp());
+            auto string = dynamic_cast<AST::String *>(singleInit->getExp());
             auto arrayType = Types::getArrayType(singleInit->getDataType().value());
 
             auto str = string->getStr();
@@ -1529,12 +1388,12 @@ TackyGen::emitCompoundInit(const std::shared_ptr<AST::Initializer> &init, const 
         }
 
         auto [evalInit, v] = emitTackyAndConvert(singleInit->getExp());
-        evalInit.push_back(std::make_shared<TACKY::CopyToOffset>(v, name, offset));
+        evalInit.push_back(_arena.alloc<TACKY::CopyToOffset>(v, name, offset));
         return evalInit;
     }
-    else if (auto compoundInit = std::dynamic_pointer_cast<AST::CompoundInit>(init))
+    else if (auto compoundInit = dynamic_cast<AST::CompoundInit *>(init))
     {
-        auto newInits = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+        auto newInits = std::vector<TACKY::Instruction *>{};
 
         if (compoundInit->getDataType().has_value() && Types::isArrayType(compoundInit->getDataType().value()))
         {
@@ -1559,10 +1418,10 @@ TackyGen::emitCompoundInit(const std::shared_ptr<AST::Initializer> &init, const 
             }
             for (size_t i = 0; i < compoundInit->getInits().size(); ++i)
             {
-                auto init = compoundInit->getInits()[i];
+                auto innit = compoundInit->getInits()[i];
                 auto memb = members[i];
                 auto memOffset = offset + memb.offset;
-                auto innerInits = emitCompoundInit(init, name, memOffset);
+                auto innerInits = emitCompoundInit(innit, name, memOffset);
                 newInits.insert(newInits.end(), innerInits.begin(), innerInits.end());
             }
             return newInits;
@@ -1587,10 +1446,9 @@ TackyGen::emitCompoundInit(const std::shared_ptr<AST::Initializer> &init, const 
     }
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitLocalDeclaration(const std::shared_ptr<AST::Declaration> &decl)
+std::vector<TACKY::Instruction *> TackyGen::emitLocalDeclaration(AST::Declaration *decl)
 {
-    if (auto varDecl = std::dynamic_pointer_cast<AST::VariableDeclaration>(decl))
+    if (auto varDecl = dynamic_cast<AST::VariableDeclaration *>(decl))
     {
         if (varDecl->getOptStorageClass().has_value())
         {
@@ -1599,18 +1457,17 @@ TackyGen::emitLocalDeclaration(const std::shared_ptr<AST::Declaration> &decl)
             // We don't process them here.
             return {};
         }
-        return emitVarDeclaration(std::dynamic_pointer_cast<AST::VariableDeclaration>(decl));
+        return emitVarDeclaration(dynamic_cast<AST::VariableDeclaration *>(decl));
     }
     else // FunDecl or StructDecl
         return {};
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitVarDeclaration(const std::shared_ptr<AST::VariableDeclaration> &varDecl)
+std::vector<TACKY::Instruction *> TackyGen::emitVarDeclaration(AST::VariableDeclaration *varDecl)
 {
-    if (varDecl->getOptInit().has_value())
+    if (varDecl->getInit() != nullptr)
     {
-        if (auto singleInit = std::dynamic_pointer_cast<AST::SingleInit>(varDecl->getOptInit().value()))
+        if (auto singleInit = dynamic_cast<AST::SingleInit *>(varDecl->getInit()))
         {
             if (singleInit->getExp()->getType() == AST::NodeType::String && Types::isArrayType(singleInit->getDataType().value()))
             {
@@ -1618,13 +1475,13 @@ TackyGen::emitVarDeclaration(const std::shared_ptr<AST::VariableDeclaration> &va
             }
 
             // Treat declaration with initializer as assignment
-            auto lhs = std::make_shared<AST::Var>(varDecl->getName());
+            auto lhs = _arena.alloc<AST::Var>(varDecl->getName());
             lhs->setDataType(std::make_optional(varDecl->getVarType()));
             auto [evalAssignment, _] = emitAssignment(lhs, singleInit->getExp());
 
             return evalAssignment;
         }
-        else if (auto compoundInit = std::dynamic_pointer_cast<AST::CompoundInit>(varDecl->getOptInit().value()))
+        else if (auto compoundInit = dynamic_cast<AST::CompoundInit *>(varDecl->getInit()))
         {
             return emitCompoundInit(compoundInit, varDecl->getName(), 0);
         }
@@ -1633,50 +1490,46 @@ TackyGen::emitVarDeclaration(const std::shared_ptr<AST::VariableDeclaration> &va
     return {};
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
-TackyGen::emitTackyForBlockItem(const std::shared_ptr<AST::BlockItem> &blockItem)
+std::vector<TACKY::Instruction *> TackyGen::emitTackyForBlockItem(AST::BlockItem *blockItem)
 {
     switch (blockItem->getType())
     {
     case AST::NodeType::FunctionDeclaration:
     case AST::NodeType::VariableDeclaration:
     case AST::NodeType::TypeDeclaration:
-        return emitLocalDeclaration(std::dynamic_pointer_cast<AST::Declaration>(blockItem));
+        return emitLocalDeclaration(dynamic_cast<AST::Declaration *>(blockItem));
     default:
-        return emitTackyForStatement(std::dynamic_pointer_cast<AST::Statement>(blockItem));
+        return emitTackyForStatement(dynamic_cast<AST::Statement *>(blockItem));
     }
 }
 
-std::optional<std::shared_ptr<TACKY::Function>>
-TackyGen::emitFunDeclaration(const std::shared_ptr<AST::FunctionDeclaration> &fnDecl)
+TACKY::Function *TackyGen::emitFunDeclaration(AST::FunctionDeclaration *fnDecl)
 {
-    auto insts = std::vector<std::shared_ptr<TACKY::Instruction>>{};
+    auto insts = std::vector<TACKY::Instruction *>{};
 
-    if (fnDecl->getOptBody().has_value())
+    if (fnDecl->getBody() != nullptr)
     {
         bool global = _symbolTable.isGlobal(fnDecl->getName());
 
-        for (auto &blockItem : fnDecl->getOptBody().value())
+        for (auto blockItem : *fnDecl->getBody())
         {
             auto innerInsts = emitTackyForBlockItem(blockItem);
             insts.insert(insts.end(), innerInsts.begin(), innerInsts.end());
         }
 
-        auto extraReturn = std::make_shared<TACKY::Return>(
-            std::make_shared<TACKY::Constant>(
-                std::make_shared<Constants::Const>(Constants::makeConstInt(0))));
+        auto extraReturn = _arena.alloc<TACKY::Return>(
+            _arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(Constants::makeConstInt(0))));
         insts.push_back(extraReturn);
 
-        return std::make_optional(std::make_shared<TACKY::Function>(fnDecl->getName(), global, fnDecl->getParams(), insts));
+        return _arena.alloc<TACKY::Function>(fnDecl->getName(), global, fnDecl->getParams(), insts);
     }
 
-    return std::nullopt;
+    return nullptr;
 }
 
-std::vector<std::shared_ptr<TACKY::TopLevel>>
-TackyGen::convertSymbolsToTacky()
+std::vector<TACKY::TopLevel *> TackyGen::convertSymbolsToTacky()
 {
-    std::vector<std::shared_ptr<TACKY::TopLevel>> staticVars{};
+    std::vector<TACKY::TopLevel *> staticVars{};
 
     for (const auto &[name, symbol] : _symbolTable.getAllSymbols())
     {
@@ -1685,7 +1538,7 @@ TackyGen::convertSymbolsToTacky()
             if (auto initial = Symbols::getInitial(staticAttrs->init))
             {
                 staticVars.push_back(
-                    std::make_shared<TACKY::StaticVariable>(
+                    _arena.alloc<TACKY::StaticVariable>(
                         name,
                         staticAttrs->global,
                         symbol.type,
@@ -1694,7 +1547,7 @@ TackyGen::convertSymbolsToTacky()
             else if (auto tentative = Symbols::getTentative(staticAttrs->init))
             {
                 staticVars.push_back(
-                    std::make_shared<TACKY::StaticVariable>(
+                    _arena.alloc<TACKY::StaticVariable>(
                         name,
                         staticAttrs->global,
                         symbol.type,
@@ -1708,7 +1561,7 @@ TackyGen::convertSymbolsToTacky()
         else if (auto constAttr = Symbols::getConstAttr(symbol.attrs))
         {
             staticVars.push_back(
-                std::make_shared<TACKY::StaticConstant>(
+                _arena.alloc<TACKY::StaticConstant>(
                     name,
                     symbol.type,
                     constAttr->init));
@@ -1722,26 +1575,25 @@ TackyGen::convertSymbolsToTacky()
     return staticVars;
 }
 
-std::shared_ptr<TACKY::Program>
-TackyGen::gen(const std::shared_ptr<AST::Program> &prog)
+TACKY::Program *TackyGen::gen(AST::Program *prog)
 {
-    auto tackyFnDefs = std::vector<std::shared_ptr<TACKY::Function>>{};
+    auto tackyFnDefs = std::vector<TACKY::Function *>{};
 
-    for (const auto &decl : prog->getDeclarations())
+    for (const auto decl : prog->getDeclarations())
     {
-        if (auto fnDecl = std::dynamic_pointer_cast<AST::FunctionDeclaration>(decl))
+        if (auto fnDecl = dynamic_cast<AST::FunctionDeclaration *>(decl))
         {
             auto newFn = emitFunDeclaration(fnDecl);
-            if (newFn.has_value())
-                tackyFnDefs.push_back(newFn.value());
+            if (newFn != nullptr)
+                tackyFnDefs.push_back(newFn);
         }
     }
 
-    auto tackyVarDefs = std::vector<std::shared_ptr<TACKY::TopLevel>>{convertSymbolsToTacky()};
+    auto tackyVarDefs = std::vector<TACKY::TopLevel *>{convertSymbolsToTacky()};
 
-    auto tackyDefs = std::vector<std::shared_ptr<TACKY::TopLevel>>{};
+    auto tackyDefs = std::vector<TACKY::TopLevel *>{};
     std::copy(tackyVarDefs.begin(), tackyVarDefs.end(), std::back_inserter(tackyDefs));
     std::copy(tackyFnDefs.begin(), tackyFnDefs.end(), std::back_inserter(tackyDefs));
 
-    return std::make_shared<TACKY::Program>(tackyDefs);
+    return _arena.alloc<TACKY::Program>(tackyDefs);
 }

@@ -2,12 +2,13 @@
 
 #include <vector>
 #include <string>
-#include <memory>
 #include "../Tacky.h"
+#include "../utils/ArenaAllocator.h"
 
 // Performs constant folding on a list of TACKY instructions.
-std::vector<std::shared_ptr<TACKY::Instruction>>
+std::vector<TACKY::Instruction *>
 constantFold(const std::string &debugLabel,
-             const std::vector<std::shared_ptr<TACKY::Instruction>> &instructions,
+             const std::vector<TACKY::Instruction *> &instructions,
              const Symbols::SymbolTable &symbolTable,
+             ArenaAllocator &arena,
              bool debug);

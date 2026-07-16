@@ -4,7 +4,6 @@
 #include <string>
 #include <variant>
 #include <unordered_map>
-#include <memory>
 #include <optional>
 #include <set>
 #include <vector>
@@ -53,8 +52,8 @@ namespace AssemblySymbols
         void addFun(const std::string &funName, bool defined, bool returnOnStack,
                     const std::vector<Assembly::RegName> &paramRegs,
                     const std::vector<Assembly::RegName> &returnRegs);
-        void addVar(const std::string &varName, const std::shared_ptr<Assembly::AsmType> &t, bool isStatic);
-        void addConstant(const std::string &constName, const std::shared_ptr<Assembly::AsmType> &t);
+        void addVar(const std::string &varName, Assembly::AsmType *t, bool isStatic);
+        void addConstant(const std::string &constName, Assembly::AsmType *t);
         void setBytesRequired(const std::string &funName, int bytesRequired);
         int getBytesRequired(const std::string &funName);
         void addCalleeSavedRegsUsed(const std::string &funName, const std::set<Assembly::RegName> &regs);

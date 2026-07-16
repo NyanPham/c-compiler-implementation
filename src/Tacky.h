@@ -12,41 +12,6 @@
 #include "Initializers.h"
 #include "Symbols.h"
 
-/*
-program = Program(top_level*)
-top_level = Function(string name, bool global, string* params, Instruction* instructions)
-    | StaticVariable(string name, bool global, Types.t t, Initializers.static_init* init_list)
-    | StaticConstant(string name, type t, Initializers.static_init init)
-instruction = Return(val?)
-    | SignExtend(val src, val dst)
-    | Truncate(val src, val dst)
-    | ZeroExtend(val src, val dst)
-    | DoubleToInt(val src, val dst)
-    | DoubleToUInt(val src, val dst)
-    | IntToDouble(val src, val dst)
-    | UIntToDouble(val src, val dst)
-    | Unary(unary_operator, val src, val dst)
-    | Binary(binary_operator, val src1, val src2, val dst)
-    | Copy(val src, val dst)
-    | GetAddress(val src, val dst)
-    | Load(val src_ptr, val dst)
-    | Store(val src, val dst_ptr)
-    | AddPtr(val ptr, val index, int scale, val dst)
-    | CopyToOffset(val src, string dst, int offset)
-    | CopyFromOffset(string src, int offset, val dst)
-    | Jump(string target)
-    | JumpIfZero(val condition, string target)
-    | JumpIfNotZero(val condition, string target)
-    | Label(string)
-    | FunCall(string fn_name, val* args, val? dst)
-val = Constant(const) | Var(string)
-unary_operator = Complement | Negate | Not
-binary_operator = Add | Subtract | Multiply | Divide | Remainder | And | Or
-    | Equal | NotEqual | LessThan | LessOrEqual
-    | GreaterThan | GreaterOrEqual
-    | BitwiseAnd | BitwiseXor | BitwiseOr | BitShiftLeft | BitShiftRight
-*/
-
 namespace TACKY
 {
     class Node;
@@ -181,11 +146,11 @@ namespace TACKY
     class Constant : public Val
     {
     public:
-        Constant(const std::shared_ptr<Constants::Const> &value)
-            : Val(NodeType::Constant), _value{value}
+        Constant(std::shared_ptr<Constants::Const> value)
+            : Val(NodeType::Constant), _value{std::move(value)}
         {
         }
-        auto &getConst() const { return _value; }
+        const std::shared_ptr<Constants::Const> &getConst() const { return _value; }
 
         bool equals(const Val &other) const override
         {
@@ -208,7 +173,7 @@ namespace TACKY
     class Var : public Val
     {
     public:
-        Var(const std::string &name) : Val(NodeType::Var), _name{std::move(name)} {}
+        Var(const std::string &name) : Val(NodeType::Var), _name{name} {}
         const std::string &getName() const { return _name; }
 
         bool equals(const Val &other) const override
@@ -231,134 +196,135 @@ namespace TACKY
 
     inline bool operator==(const Val &a, const Val &b) { return a.equals(b); }
     inline bool operator<(const Val &a, const Val &b) { return a.lessThan(b); }
+    inline bool operator!=(const Val &a, const Val &b) { return !a.equals(b); }
 
     class Unary : public Instruction
     {
     public:
-        Unary(UnaryOp op, std::shared_ptr<Val> src, std::shared_ptr<Val> dst)
-            : Instruction(NodeType::Unary), _op{op}, _src{std::move(src)}, _dst{std::move(dst)} {}
+        Unary(UnaryOp op, Val *src, Val *dst)
+            : Instruction(NodeType::Unary), _op{op}, _src{src}, _dst{dst} {}
 
         UnaryOp getOp() const { return _op; }
-        std::shared_ptr<Val> getSrc() const { return _src; }
-        std::shared_ptr<Val> getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
         UnaryOp _op;
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class Binary : public Instruction
     {
     public:
-        Binary(BinaryOp op, std::shared_ptr<Val> src1, std::shared_ptr<Val> src2, std::shared_ptr<Val> dst)
-            : Instruction(NodeType::Binary), _op{op}, _src1{std::move(src1)}, _src2{std::move(src2)}, _dst{std::move(dst)}
+        Binary(BinaryOp op, Val *src1, Val *src2, Val *dst)
+            : Instruction(NodeType::Binary), _op{op}, _src1{src1}, _src2{src2}, _dst{dst}
         {
         }
 
         BinaryOp getOp() const { return _op; }
-        std::shared_ptr<Val> getSrc1() const { return _src1; }
-        std::shared_ptr<Val> getSrc2() const { return _src2; }
-        std::shared_ptr<Val> getDst() const { return _dst; }
+        Val *getSrc1() const { return _src1; }
+        Val *getSrc2() const { return _src2; }
+        Val *getDst() const { return _dst; }
 
     private:
         BinaryOp _op;
-        std::shared_ptr<Val> _src1;
-        std::shared_ptr<Val> _src2;
-        std::shared_ptr<Val> _dst;
+        Val *_src1;
+        Val *_src2;
+        Val *_dst;
     };
 
     class Copy : public Instruction
     {
     public:
-        Copy(std::shared_ptr<Val> src, std::shared_ptr<Val> dst)
-            : Instruction(NodeType::Copy), _src{std::move(src)}, _dst{std::move(dst)}
+        Copy(Val *src, Val *dst)
+            : Instruction(NodeType::Copy), _src{src}, _dst{dst}
         {
         }
-        std::shared_ptr<Val> getSrc() const { return _src; }
-        std::shared_ptr<Val> getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class GetAddress : public Instruction
     {
     public:
-        GetAddress(std::shared_ptr<Val> src, std::shared_ptr<Val> dst)
-            : Instruction(NodeType::GetAddress), _src{std::move(src)}, _dst{std::move(dst)}
+        GetAddress(Val *src, Val *dst)
+            : Instruction(NodeType::GetAddress), _src{src}, _dst{dst}
         {
         }
-        std::shared_ptr<Val> getSrc() const { return _src; }
-        std::shared_ptr<Val> getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class Load : public Instruction
     {
     public:
-        Load(std::shared_ptr<Val> srcPtr, std::shared_ptr<Val> dst)
-            : Instruction(NodeType::Load), _srcPtr{std::move(srcPtr)}, _dst{std::move(dst)}
+        Load(Val *srcPtr, Val *dst)
+            : Instruction(NodeType::Load), _srcPtr{srcPtr}, _dst{dst}
         {
         }
-        std::shared_ptr<Val> getSrcPtr() const { return _srcPtr; }
-        std::shared_ptr<Val> getDst() const { return _dst; }
+        Val *getSrcPtr() const { return _srcPtr; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _srcPtr;
-        std::shared_ptr<Val> _dst;
+        Val *_srcPtr;
+        Val *_dst;
     };
 
     class Store : public Instruction
     {
     public:
-        Store(std::shared_ptr<Val> src, std::shared_ptr<Val> dstPtr)
-            : Instruction(NodeType::Store), _src{std::move(src)}, _dstPtr{std::move(dstPtr)}
+        Store(Val *src, Val *dstPtr)
+            : Instruction(NodeType::Store), _src{src}, _dstPtr{dstPtr}
         {
         }
-        std::shared_ptr<Val> getSrc() const { return _src; }
-        std::shared_ptr<Val> getDstPtr() const { return _dstPtr; }
+        Val *getSrc() const { return _src; }
+        Val *getDstPtr() const { return _dstPtr; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dstPtr;
+        Val *_src;
+        Val *_dstPtr;
     };
 
     class AddPtr : public Instruction
     {
     public:
-        AddPtr(std::shared_ptr<Val> ptr, std::shared_ptr<Val> index, int scale, std::shared_ptr<Val> dst)
-            : Instruction(NodeType::AddPtr), _ptr{std::move(ptr)}, _index{std::move(index)}, _scale{scale}, _dst{std::move(dst)}
+        AddPtr(Val *ptr, Val *index, int scale, Val *dst)
+            : Instruction(NodeType::AddPtr), _ptr{ptr}, _index{index}, _scale{scale}, _dst{dst}
         {
         }
-        std::shared_ptr<Val> getPtr() const { return _ptr; }
-        std::shared_ptr<Val> getIndex() const { return _index; }
+        Val *getPtr() const { return _ptr; }
+        Val *getIndex() const { return _index; }
         int getScale() const { return _scale; }
-        std::shared_ptr<Val> getDst() const { return _dst; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _ptr;
-        std::shared_ptr<Val> _index;
+        Val *_ptr;
+        Val *_index;
         int _scale;
-        std::shared_ptr<Val> _dst;
+        Val *_dst;
     };
 
     class CopyToOffset : public Instruction
     {
     public:
-        CopyToOffset(std::shared_ptr<Val> src, const std::string &dst, ssize_t offset)
-            : Instruction(NodeType::CopyToOffset), _src{std::move(src)}, _dst{std::move(dst)}, _offset{offset} {}
+        CopyToOffset(Val *src, const std::string &dst, ssize_t offset)
+            : Instruction(NodeType::CopyToOffset), _src{src}, _dst{dst}, _offset{offset} {}
 
-        std::shared_ptr<Val> getSrc() const { return _src; }
+        Val *getSrc() const { return _src; }
         const std::string &getDst() const { return _dst; }
         ssize_t getOffset() const { return _offset; }
 
     private:
-        std::shared_ptr<Val> _src;
+        Val *_src;
         std::string _dst;
         ssize_t _offset;
     };
@@ -366,24 +332,24 @@ namespace TACKY
     class CopyFromOffset : public Instruction
     {
     public:
-        CopyFromOffset(const std::string &src, ssize_t offset, std::shared_ptr<Val> dst)
-            : Instruction(NodeType::CopyFromOffset), _src{std::move(src)}, _offset{offset}, _dst{std::move(dst)} {}
+        CopyFromOffset(const std::string &src, ssize_t offset, Val *dst)
+            : Instruction(NodeType::CopyFromOffset), _src{src}, _offset{offset}, _dst{dst} {}
 
         const std::string &getSrc() const { return _src; }
         ssize_t getOffset() const { return _offset; }
-        std::shared_ptr<Val> getDst() const { return _dst; }
+        Val *getDst() const { return _dst; }
 
     private:
         std::string _src;
         ssize_t _offset;
-        std::shared_ptr<Val> _dst;
+        Val *_dst;
     };
 
     class Jump : public Instruction
     {
     public:
         Jump(const std::string &target)
-            : Instruction(NodeType::Jump), _target{std::move(target)} {}
+            : Instruction(NodeType::Jump), _target{target} {}
         const std::string &getTarget() const { return _target; }
 
     private:
@@ -393,30 +359,30 @@ namespace TACKY
     class JumpIfZero : public Instruction
     {
     public:
-        JumpIfZero(std::shared_ptr<Val> cond, const std::string &target)
-            : Instruction(NodeType::JumpIfZero), _cond{std::move(cond)}, _target{std::move(target)}
+        JumpIfZero(Val *cond, const std::string &target)
+            : Instruction(NodeType::JumpIfZero), _cond{cond}, _target{target}
         {
         }
-        const std::shared_ptr<Val> getCond() const { return _cond; }
+        Val *getCond() const { return _cond; }
         const std::string &getTarget() const { return _target; }
 
     private:
-        std::shared_ptr<Val> _cond;
+        Val *_cond;
         std::string _target;
     };
 
     class JumpIfNotZero : public Instruction
     {
     public:
-        JumpIfNotZero(std::shared_ptr<Val> cond, const std::string &target)
-            : Instruction(NodeType::JumpIfNotZero), _cond{std::move(cond)}, _target{std::move(target)}
+        JumpIfNotZero(Val *cond, const std::string &target)
+            : Instruction(NodeType::JumpIfNotZero), _cond{cond}, _target{target}
         {
         }
-        const std::shared_ptr<Val> getCond() const { return _cond; }
+        Val *getCond() const { return _cond; }
         const std::string &getTarget() const { return _target; }
 
     private:
-        std::shared_ptr<Val> _cond;
+        Val *_cond;
         std::string _target;
     };
 
@@ -424,7 +390,7 @@ namespace TACKY
     {
     public:
         Label(const std::string &name)
-            : Instruction(NodeType::Label), _name{std::move(name)} {}
+            : Instruction(NodeType::Label), _name{name} {}
 
         const std::string &getName() const { return _name; }
 
@@ -435,132 +401,132 @@ namespace TACKY
     class FunCall : public Instruction
     {
     public:
-        FunCall(std::string fnName, std::vector<std::shared_ptr<TACKY::Val>> args, std::optional<std::shared_ptr<TACKY::Val>> dst = std::nullopt)
-            : Instruction(NodeType::FunCall), _fnName{fnName}, _args{args}, _dst{dst} {}
+        FunCall(std::string fnName, std::vector<Val *> args, Val *dst = nullptr)
+            : Instruction(NodeType::FunCall), _fnName{std::move(fnName)}, _args{std::move(args)}, _dst{dst} {}
 
-        auto &getFnName() const { return _fnName; }
-        auto &getArgs() const { return _args; }
-        auto &getOptDst() const { return _dst; }
+        const std::string &getFnName() const { return _fnName; }
+        const std::vector<Val *> &getArgs() const { return _args; }
+        Val *getDst() const { return _dst; }
 
     private:
         std::string _fnName;
-        std::vector<std::shared_ptr<TACKY::Val>> _args;
-        std::optional<std::shared_ptr<TACKY::Val>> _dst;
+        std::vector<Val *> _args;
+        Val *_dst;
     };
 
     class Return : public Instruction
     {
     public:
-        Return(std::optional<std::shared_ptr<Val>> value = std::nullopt) : Instruction(NodeType::Return), _value{std::move(value)} {}
-        auto &getOptValue() const { return _value; }
+        Return(Val *value = nullptr) : Instruction(NodeType::Return), _value{value} {}
+        Val *getValue() const { return _value; }
 
     private:
-        std::optional<std::shared_ptr<Val>> _value;
+        Val *_value;
     };
 
     class SignExtend : public Instruction
     {
     public:
-        SignExtend(const std::shared_ptr<Val> src, const std::shared_ptr<Val> dst) : Instruction(NodeType::SignExtend), _src{src}, _dst{dst} {}
+        SignExtend(Val *src, Val *dst) : Instruction(NodeType::SignExtend), _src{src}, _dst{dst} {}
 
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class Truncate : public Instruction
     {
     public:
-        Truncate(const std::shared_ptr<Val> src, const std::shared_ptr<Val> dst) : Instruction(NodeType::Truncate), _src{src}, _dst{dst} {}
+        Truncate(Val *src, Val *dst) : Instruction(NodeType::Truncate), _src{src}, _dst{dst} {}
 
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class ZeroExtend : public Instruction
     {
     public:
-        ZeroExtend(const std::shared_ptr<Val> src, const std::shared_ptr<Val> dst) : Instruction(NodeType::ZeroExtend), _src{src}, _dst{dst} {}
+        ZeroExtend(Val *src, Val *dst) : Instruction(NodeType::ZeroExtend), _src{src}, _dst{dst} {}
 
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class DoubleToInt : public Instruction
     {
     public:
-        DoubleToInt(const std::shared_ptr<Val> src, const std::shared_ptr<Val> dst) : Instruction(NodeType::DoubleToInt), _src{src}, _dst{dst} {}
+        DoubleToInt(Val *src, Val *dst) : Instruction(NodeType::DoubleToInt), _src{src}, _dst{dst} {}
 
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class DoubleToUInt : public Instruction
     {
     public:
-        DoubleToUInt(const std::shared_ptr<Val> src, const std::shared_ptr<Val> dst) : Instruction(NodeType::DoubleToUInt), _src{src}, _dst{dst} {}
+        DoubleToUInt(Val *src, Val *dst) : Instruction(NodeType::DoubleToUInt), _src{src}, _dst{dst} {}
 
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class IntToDouble : public Instruction
     {
     public:
-        IntToDouble(const std::shared_ptr<Val> src, const std::shared_ptr<Val> dst) : Instruction(NodeType::IntToDouble), _src{src}, _dst{dst} {}
+        IntToDouble(Val *src, Val *dst) : Instruction(NodeType::IntToDouble), _src{src}, _dst{dst} {}
 
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class UIntToDouble : public Instruction
     {
     public:
-        UIntToDouble(const std::shared_ptr<Val> src, const std::shared_ptr<Val> dst) : Instruction(NodeType::UIntToDouble), _src{src}, _dst{dst} {}
+        UIntToDouble(Val *src, Val *dst) : Instruction(NodeType::UIntToDouble), _src{src}, _dst{dst} {}
 
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Val *getSrc() const { return _src; }
+        Val *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Val> _src;
-        std::shared_ptr<Val> _dst;
+        Val *_src;
+        Val *_dst;
     };
 
     class StaticVariable : public TopLevel
     {
     public:
-        StaticVariable(const std::string &name, bool global, const Types::DataType &t, const std::vector<std::shared_ptr<Initializers::StaticInit>> &inits)
-            : TopLevel(NodeType::StaticVariable), _name{std::move(name)}, _global{global}, _dataType{t}, _inits{inits}
+        StaticVariable(const std::string &name, bool global, const Types::DataType &t, std::vector<std::shared_ptr<Initializers::StaticInit>> inits)
+            : TopLevel(NodeType::StaticVariable), _name{name}, _global{global}, _dataType{t}, _inits{std::move(inits)}
         {
         }
 
         const std::string &getName() const { return _name; }
         bool isGlobal() const { return _global; }
-        auto &getDataType() const { return _dataType; }
-        auto &getInits() const { return _inits; }
+        const Types::DataType &getDataType() const { return _dataType; }
+        const std::vector<std::shared_ptr<Initializers::StaticInit>> &getInits() const { return _inits; }
 
     private:
         std::string _name;
@@ -572,14 +538,14 @@ namespace TACKY
     class StaticConstant : public TopLevel
     {
     public:
-        StaticConstant(const std::string &name, const Types::DataType &t, const std::shared_ptr<Initializers::StaticInit> &init)
-            : TopLevel(NodeType::StaticConstant), _name{std::move(name)}, _dataType{t}, _init{init}
+        StaticConstant(const std::string &name, const Types::DataType &t, std::shared_ptr<Initializers::StaticInit> init)
+            : TopLevel(NodeType::StaticConstant), _name{name}, _dataType{t}, _init{std::move(init)}
         {
         }
 
         const std::string &getName() const { return _name; }
-        auto &getDataType() const { return _dataType; }
-        auto &getInit() const { return _init; }
+        const Types::DataType &getDataType() const { return _dataType; }
+        const std::shared_ptr<Initializers::StaticInit> &getInit() const { return _init; }
 
     private:
         std::string _name;
@@ -590,41 +556,41 @@ namespace TACKY
     class Function : public TopLevel
     {
     public:
-        Function(const std::string &name, bool global, const std::vector<std::string> &params, std::vector<std::shared_ptr<Instruction>> instructions)
-            : TopLevel(NodeType::Function), _name{std::move(name)}, _global{global}, _params{params}, _instructions{std::move(instructions)}
+        Function(const std::string &name, bool global, std::vector<std::string> params, std::vector<Instruction *> instructions)
+            : TopLevel(NodeType::Function), _name{name}, _global{global}, _params{std::move(params)}, _instructions{std::move(instructions)}
         {
         }
 
         const std::string &getName() const { return _name; }
         bool isGlobal() const { return _global; }
         const std::vector<std::string> &getParams() const { return _params; }
-        const std::vector<std::shared_ptr<Instruction>> &getInstructions() const { return _instructions; }
-        void setInstructions(const std::vector<std::shared_ptr<Instruction>> &instructions) { _instructions = instructions; }
+        const std::vector<Instruction *> &getInstructions() const { return _instructions; }
+        void setInstructions(const std::vector<Instruction *> &instructions) { _instructions = instructions; }
 
     private:
         std::string _name;
         bool _global;
         std::vector<std::string> _params;
-        std::vector<std::shared_ptr<Instruction>> _instructions;
+        std::vector<Instruction *> _instructions;
     };
 
     class Program : public Node
     {
     public:
-        Program(std::vector<std::shared_ptr<TopLevel>> topLevels) : Node(NodeType::Program), _topLevels{std::move(topLevels)} {}
-        const std::vector<std::shared_ptr<TopLevel>> &getTopLevels() const { return _topLevels; }
+        Program(std::vector<TopLevel *> topLevels) : Node(NodeType::Program), _topLevels{std::move(topLevels)} {}
+        const std::vector<TopLevel *> &getTopLevels() const { return _topLevels; }
 
     private:
-        std::vector<std::shared_ptr<TopLevel>> _topLevels;
+        std::vector<TopLevel *> _topLevels;
     };
 
-    inline Types::DataType typeOfVal(const std::shared_ptr<Val> &v, const Symbols::SymbolTable &symbolTable)
+    inline Types::DataType typeOfVal(Val *v, const Symbols::SymbolTable &symbolTable)
     {
-        if (auto c = std::dynamic_pointer_cast<Constant>(v))
+        if (auto c = dynamic_cast<Constant *>(v))
         {
             return Constants::typeOfConst(*c->getConst());
         }
-        if (auto var = std::dynamic_pointer_cast<Var>(v))
+        if (auto var = dynamic_cast<Var *>(v))
         {
             return symbolTable.get(var->getName()).type;
         }
@@ -729,11 +695,11 @@ namespace TACKY
                 if (*fa.getArgs()[i] != *fb.getArgs()[i])
                     return false;
             }
-            if (fa.getOptDst().has_value() != fb.getOptDst().has_value())
+            if ((fa.getDst() != nullptr) != (fb.getDst() != nullptr))
                 return false;
-            if (fa.getOptDst() && fb.getOptDst())
+            if (fa.getDst() && fb.getDst())
             {
-                if (*(*fa.getOptDst()) != *(*fb.getOptDst()))
+                if (*fa.getDst() != *fb.getDst())
                     return false;
             }
             return true;
@@ -742,11 +708,11 @@ namespace TACKY
         {
             auto &ra = static_cast<const Return &>(a);
             auto &rb = static_cast<const Return &>(b);
-            if (ra.getOptValue().has_value() != rb.getOptValue().has_value())
+            if ((ra.getValue() != nullptr) != (rb.getValue() != nullptr))
                 return false;
-            if (ra.getOptValue() && rb.getOptValue())
+            if (ra.getValue() && rb.getValue())
             {
-                if (*(*ra.getOptValue()) != *(*rb.getOptValue()))
+                if (*ra.getValue() != *rb.getValue())
                     return false;
             }
             return true;
@@ -759,11 +725,10 @@ namespace TACKY
         case NodeType::IntToDouble:
         case NodeType::UIntToDouble:
         {
-            // All these have src and dst
             auto &ia = static_cast<const Instruction &>(a);
             auto &ib = static_cast<const Instruction &>(b);
-            // Use getSrc/getDst for each
-            auto getSrc = [](const Instruction &instr) -> const std::shared_ptr<Val> &
+
+            auto getSrc = [](const Instruction &instr) -> Val *
             {
                 if (auto *p = dynamic_cast<const SignExtend *>(&instr))
                     return p->getSrc();
@@ -781,7 +746,7 @@ namespace TACKY
                     return p->getSrc();
                 throw std::logic_error("Unknown src/dst instruction type");
             };
-            auto getDst = [](const Instruction &instr) -> const std::shared_ptr<Val> &
+            auto getDst = [](const Instruction &instr) -> Val *
             {
                 if (auto *p = dynamic_cast<const SignExtend *>(&instr))
                     return p->getDst();

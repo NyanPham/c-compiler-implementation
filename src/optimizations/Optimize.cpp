@@ -12,7 +12,7 @@
 namespace
 {
 
-    using InstructionList = std::vector<std::shared_ptr<TACKY::Instruction>>;
+    using InstructionList = std::vector<TACKY::Instruction *>;
 
     // Recursively optimize a function body until convergence
     InstructionList optimizeFun(
@@ -20,6 +20,7 @@ namespace
         const Settings::Optimizations &opts,
         const InstructionList &instructions,
         const Symbols::SymbolTable &symbolTable,
+        ArenaAllocator &arena,
         bool debug)
     {
         if (instructions.empty())
@@ -64,7 +65,7 @@ namespace
         InstructionList constantFolded = instructions;
         if (opts.constantFolding)
         {
-            constantFolded = constantFold(debugLabel, instructions, symbolTable, debug); // pass debug
+            constantFolded = constantFold(debugLabel, instructions, symbolTable, arena, debug); // pass debug
         }
 
         // Build CFG
@@ -81,7 +82,7 @@ namespace
         cfg::Graph<std::monostate, TACKY::Instruction> cfg2 = cfg1;
         if (opts.copyPropagation)
         {
-            cfg2 = CopyPropa::optimize(aliasedVars, cfg1, symbolTable, debug); // pass debug
+            cfg2 = CopyPropa::optimize(aliasedVars, cfg1, symbolTable, arena, debug); // pass debug
         }
 
         // Dead store elimination
@@ -106,7 +107,7 @@ namespace
         }
         else
         {
-            return optimizeFun(debugLabel, opts, optimizedInstructions, symbolTable, debug);
+            return optimizeFun(debugLabel, opts, optimizedInstructions, symbolTable, arena, debug);
         }
     }
 
@@ -123,21 +124,22 @@ namespace
 
 }
 
-std::shared_ptr<TACKY::Program> optimize(
+TACKY::Program *optimize(
     const Settings &settings,
     const std::string &srcFile,
-    const TACKY::Program &tackyProgram,
-    const Symbols::SymbolTable &symbolTable)
+    TACKY::Program *tackyProgram,
+    const Symbols::SymbolTable &symbolTable,
+    ArenaAllocator &arena)
 {
     using namespace TACKY;
     auto opts = getOptimizationFlags(settings);
     bool debug = settings.getIsDebug();
-    std::vector<std::shared_ptr<TopLevel>> newTopLevels;
-    for (const auto &tl : tackyProgram.getTopLevels())
+    std::vector<TopLevel *> newTopLevels;
+    for (const auto &tl : tackyProgram->getTopLevels())
     {
-        if (auto fn = std::dynamic_pointer_cast<Function>(tl))
+        if (auto fn = dynamic_cast<Function *>(tl))
         {
-            auto optimizedBody = optimizeFun(fn->getName(), opts, fn->getInstructions(), symbolTable, debug);
+            auto optimizedBody = optimizeFun(fn->getName(), opts, fn->getInstructions(), symbolTable, arena, debug);
             fn->setInstructions(optimizedBody);
             newTopLevels.push_back(fn);
         }
@@ -146,5 +148,5 @@ std::shared_ptr<TACKY::Program> optimize(
             newTopLevels.push_back(tl);
         }
     }
-    return std::make_shared<Program>(newTopLevels);
+    return arena.alloc<Program>(newTopLevels);
 }

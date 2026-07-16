@@ -2,16 +2,16 @@
 #define CODEGEN_H
 
 #include <string>
-#include <memory>
 #include <vector>
 #include <unordered_map>
 #include <tuple>
 
-#include "TACKY.h"
+#include "Tacky.h"
 #include "Assembly.h"
 #include "Symbols.h"
 #include "AssemblySymbols.h"
 #include "./utils/RawDoubleHash.h"
+#include "../utils/ArenaAllocator.h"
 
 enum class CLS
 {
@@ -23,58 +23,62 @@ enum class CLS
 class CodeGen
 {
 public:
-    CodeGen(Symbols::SymbolTable &symbolTable, TypeTableNS::TypeTable &typeTable) : _symbolTable(symbolTable), _typeTable{typeTable} {}
+    CodeGen(Symbols::SymbolTable &symbolTable, TypeTableNS::TypeTable &typeTable, ArenaAllocator &arena)
+        : _symbolTable(symbolTable), _typeTable{typeTable}, _arena(arena) {}
 
     // Helper to extract the tag from a struct or union type
     static std::string getTag(const Types::DataType &t);
     Assembly::AsmType getEightbyteType(size_t eightbyteIdx, size_t totalVarSize);
-    std::shared_ptr<Assembly::Operand> addOffset(int n, std::shared_ptr<Assembly::Operand> operand);
-    std::vector<std::shared_ptr<Assembly::Instruction>> copyBytes(std::shared_ptr<Assembly::Operand> srcVal, std::shared_ptr<Assembly::Operand> dstVal, size_t byteCount);
-    std::vector<std::shared_ptr<Assembly::Instruction>> copyBytesToReg(std::shared_ptr<Assembly::Operand> srcVal, std::shared_ptr<Assembly::Reg> dstReg, int byteCount);
-    std::vector<std::shared_ptr<Assembly::Instruction>> copyBytesFromReg(std::shared_ptr<Assembly::Reg> srcReg, std::shared_ptr<Assembly::Operand> dstVal, int byteCount);
+    Assembly::Operand *addOffset(int n, Assembly::Operand *operand);
+    std::vector<Assembly::Instruction *> copyBytes(Assembly::Operand *srcVal, Assembly::Operand *dstVal, size_t byteCount);
+    std::vector<Assembly::Instruction *> copyBytesToReg(Assembly::Operand *srcVal, Assembly::Reg *dstReg, int byteCount);
+    std::vector<Assembly::Instruction *> copyBytesFromReg(Assembly::Reg *srcReg, Assembly::Operand *dstVal, int byteCount);
     std::vector<CLS> classifyNewType(const std::string &tag);
     std::vector<CLS> classifyType(const std::string &tag);
-    std::vector<CLS> classifyTackyVal(std::shared_ptr<TACKY::Val> val);
+    std::vector<CLS> classifyTackyVal(TACKY::Val *val);
     bool returnsOnStack(const std::string &fnName);
 
     using RetClass = std::tuple<
-        std::vector<std::pair<std::shared_ptr<Assembly::AsmType>, std::shared_ptr<Assembly::Operand>>>,
-        std::vector<std::shared_ptr<Assembly::Operand>>,
+        std::vector<std::pair<Assembly::AsmType *, Assembly::Operand *>>,
+        std::vector<Assembly::Operand *>,
         bool>;
-    RetClass classifyReturnVal(std::shared_ptr<TACKY::Val> retVal);
-    std::vector<std::shared_ptr<Assembly::Instruction>> convertReturnInstruction(const std::optional<std::shared_ptr<TACKY::Val>> &retVal);
+    RetClass classifyReturnVal(TACKY::Val *retVal);
+    std::vector<Assembly::Instruction *> convertReturnInstruction(TACKY::Val *retVal);
 
     int getVarAlignment(const Types::DataType &type);
-    std::shared_ptr<Assembly::AsmType> convertVarType(const Types::DataType &type);
-    std::vector<std::shared_ptr<Assembly::Instruction>> convertDblComparison(TACKY::BinaryOp op, const std::shared_ptr<Assembly::AsmType> &dstType, std::shared_ptr<Assembly::Operand> &asmSrc1, std::shared_ptr<Assembly::Operand> &asmSrc2, const std::shared_ptr<Assembly::Operand> &asmDst);
-    std::shared_ptr<Assembly::StaticConstant> convertConstant(double key, const std::pair<std::string, size_t> &constant);
+    Assembly::AsmType *convertVarType(const Types::DataType &type);
+    std::vector<Assembly::Instruction *> convertDblComparison(TACKY::BinaryOp op, Assembly::AsmType *dstType, Assembly::Operand *&asmSrc1, Assembly::Operand *&asmSrc2, Assembly::Operand *asmDst);
+    Assembly::StaticConstant *convertConstant(double key, const std::pair<std::string, size_t> &constant);
     std::tuple<
-        std::vector<std::pair<std::shared_ptr<Assembly::AsmType>, std::shared_ptr<Assembly::Operand>>>,
-        std::vector<std::shared_ptr<Assembly::Operand>>,
-        std::vector<std::pair<std::shared_ptr<Assembly::AsmType>, std::shared_ptr<Assembly::Operand>>>>
-    classifyParameters(const std::vector<std::shared_ptr<TACKY::Val>> &tackyVals, bool returnOnStack);
+        std::vector<std::pair<Assembly::AsmType *, Assembly::Operand *>>,
+        std::vector<Assembly::Operand *>,
+        std::vector<std::pair<Assembly::AsmType *, Assembly::Operand *>>>
+    classifyParameters(const std::vector<TACKY::Val *> &tackyVals, bool returnOnStack);
     std::string addConstant(double dbl, size_t alignment = 8);
-    std::shared_ptr<Types::DataType> tackyType(const std::shared_ptr<TACKY::Val> &operand);
-    std::shared_ptr<Assembly::AsmType> convertType(const Types::DataType &type);
-    std::shared_ptr<Assembly::AsmType> getAsmType(const std::shared_ptr<TACKY::Val> &operand);
-    std::vector<std::shared_ptr<Assembly::Instruction>> passParams(const std::vector<std::shared_ptr<TACKY::Val>> &params, bool returnOnStack);
+    Types::DataType tackyType(TACKY::Val *operand);
+    Assembly::AsmType *convertType(const Types::DataType &type);
+    Assembly::AsmType *getAsmType(TACKY::Val *operand);
+    std::vector<Assembly::Instruction *> passParams(const std::vector<TACKY::Val *> &params, bool returnOnStack);
 
-    std::shared_ptr<Assembly::Operand> convertVal(const std::shared_ptr<TACKY::Val> &val);
+    Assembly::Imm *zero() { return _arena.alloc<Assembly::Imm>(0); }
+
+    Assembly::Operand *convertVal(TACKY::Val *val);
     Assembly::UnaryOp convertUnop(const TACKY::UnaryOp op);
     Assembly::BinaryOp convertBinop(const TACKY::BinaryOp op);
     Assembly::BinaryOp convertShiftOp(const TACKY::BinaryOp op, bool isSigned);
     Assembly::CondCode convertCondCode(const TACKY::BinaryOp op, bool isSigned);
-    std::vector<std::shared_ptr<Assembly::Instruction>> convertFunCall(const std::shared_ptr<TACKY::FunCall> &fnCall);
-    std::vector<std::shared_ptr<Assembly::Instruction>> convertInstruction(const std::shared_ptr<TACKY::Instruction> &inst);
-    std::shared_ptr<Assembly::TopLevel> convertTopLevel(const std::shared_ptr<TACKY::TopLevel> &topLevel);
+    std::vector<Assembly::Instruction *> convertFunCall(TACKY::FunCall *fnCall);
+    std::vector<Assembly::Instruction *> convertInstruction(TACKY::Instruction *inst);
+    Assembly::TopLevel *convertTopLevel(TACKY::TopLevel *topLevel);
     void convertSymbol(const std::string &name, const Symbols::Symbol &symbol);
-    std::shared_ptr<Assembly::Program> gen(std::shared_ptr<TACKY::Program> prog);
+    Assembly::Program *gen(TACKY::Program *prog);
 
     AssemblySymbols::AsmSymbolTable &getAsmSymbolTable() { return _asmSymbolTable; }
 
 private:
     Symbols::SymbolTable &_symbolTable;
     TypeTableNS::TypeTable &_typeTable;
+    ArenaAllocator &_arena;
     AssemblySymbols::AsmSymbolTable _asmSymbolTable;
 
     std::unordered_map<double, std::pair<std::string, size_t>, RawDoubleHash, RawDoubleEq> _constants;
@@ -105,11 +109,11 @@ private:
     std::pair<std::vector<Assembly::RegName>, bool> classifyReturnType(const Types::DataType &retType);
     std::vector<Assembly::RegName> classifyParamTypes(const std::vector<Types::DataType> &paramTypes, bool returnOnStack);
     std::tuple<
-        std::vector<std::pair<std::shared_ptr<Assembly::AsmType>, std::shared_ptr<Assembly::Operand>>>,
-        std::vector<std::shared_ptr<Assembly::Operand>>,
-        std::vector<std::pair<std::shared_ptr<Assembly::AsmType>, std::shared_ptr<Assembly::Operand>>>>
-    classifyParamsHelper(const std::vector<std::pair<Types::DataType, std::shared_ptr<Assembly::Operand>>> &typedAsmVals, bool returnOnStack);
-    RetClass classifyReturnHelper(const Types::DataType &retType, std::shared_ptr<Assembly::Operand> asmRetval);
+        std::vector<std::pair<Assembly::AsmType *, Assembly::Operand *>>,
+        std::vector<Assembly::Operand *>,
+        std::vector<std::pair<Assembly::AsmType *, Assembly::Operand *>>>
+    classifyParamsHelper(const std::vector<std::pair<Types::DataType, Assembly::Operand *>> &typedAsmVals, bool returnOnStack);
+    RetClass classifyReturnHelper(const Types::DataType &retType, Assembly::Operand *asmRetval);
 };
 
 #endif

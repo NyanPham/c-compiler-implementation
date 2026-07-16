@@ -1,24 +1,26 @@
 #ifndef VALIDATE_LABELS_H
 #define VALIDATE_LABELS_H
 
-#include <optional>
-#include <memory>
 #include <string>
 #include <set>
 #include <functional>
 
-#include "AST.h"
+#include "../AST.h"
+#include "../utils/ArenaAllocator.h"
 
 class ValidateLabels
 {
 public:
-    ValidateLabels() = default;
+    ValidateLabels(ArenaAllocator &arena) : _arena(arena) {}
 
-    std::shared_ptr<AST::Statement> collectLabelsFromStatement(std::set<std::string> &definedLabels, std::set<std::string> &usedLabels, const std::shared_ptr<AST::Statement> &stmt, std::function<std::string(const std::string &)> transformLabel);
-    std::shared_ptr<AST::BlockItem> collectLabelsFromBlockItem(std::set<std::string> &definedLabels, std::set<std::string> &usedLabels, const std::shared_ptr<AST::BlockItem> &blockItem, std::function<std::string(const std::string &)> transformLabel);
-    std::shared_ptr<AST::FunctionDeclaration> validateLabelsInFun(const std::shared_ptr<AST::FunctionDeclaration> &fnDecl);
-    std::shared_ptr<AST::Declaration> validateLabelsInDecl(const std::shared_ptr<AST::Declaration> &decl);
-    std::shared_ptr<AST::Program> validateLabels(const std::shared_ptr<AST::Program> &prog);
+    AST::Statement *collectLabelsFromStatement(std::set<std::string> &definedLabels, std::set<std::string> &usedLabels, AST::Statement *stmt, std::function<std::string(const std::string &)> transformLabel);
+    AST::BlockItem *collectLabelsFromBlockItem(std::set<std::string> &definedLabels, std::set<std::string> &usedLabels, AST::BlockItem *blockItem, std::function<std::string(const std::string &)> transformLabel);
+    AST::FunctionDeclaration *validateLabelsInFun(AST::FunctionDeclaration *fnDecl);
+    AST::Declaration *validateLabelsInDecl(AST::Declaration *decl);
+    AST::Program *validateLabels(AST::Program *prog);
+
+private:
+    ArenaAllocator &_arena;
 };
 
 #endif

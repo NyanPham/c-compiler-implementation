@@ -2,22 +2,24 @@
 #define LOOP_LABELING_H
 
 #include <optional>
-#include <memory>
 #include <string>
-#include <map>
 
-#include "AST.h"
+#include "../AST.h"
+#include "../utils/ArenaAllocator.h"
 
 class LoopLabeling
 {
 public:
-    LoopLabeling() = default;
+    LoopLabeling(ArenaAllocator &arena) : _arena(arena) {}
 
-    std::shared_ptr<AST::Statement> labelStatement(const std::shared_ptr<AST::Statement> &stmt, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId);
-    std::shared_ptr<AST::BlockItem> labelBlockItem(const std::shared_ptr<AST::BlockItem> &blockItem, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId);
+    AST::Statement *labelStatement(AST::Statement *stmt, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId);
+    AST::BlockItem *labelBlockItem(AST::BlockItem *blockItem, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId);
     AST::Block labelBlock(const AST::Block &block, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId);
-    std::shared_ptr<AST::Declaration> labelDeclaration(const std::shared_ptr<AST::Declaration> &decl);
-    std::shared_ptr<AST::Program> labelLoops(const std::shared_ptr<AST::Program> &prog);
+    AST::Declaration *labelDeclaration(AST::Declaration *decl);
+    AST::Program *labelLoops(AST::Program *prog);
+
+private:
+    ArenaAllocator &_arena;
 };
 
 #endif

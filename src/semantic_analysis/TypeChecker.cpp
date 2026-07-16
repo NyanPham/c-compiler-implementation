@@ -15,18 +15,18 @@ A helper function that makes implicit conversions explicit
 If an expresion already has same type as the result_type, return it unchanged
 Otherwise, wrap the expression in a Cast construct
 */
-std::shared_ptr<AST::Expression> convertTo(const std::shared_ptr<AST::Expression> &exp, const Types::DataType &tgtType)
+AST::Expression *convertTo(AST::Expression *exp, const Types::DataType &tgtType, ArenaAllocator &arena)
 {
     if (exp->getDataType() == tgtType)
         return exp;
 
-    auto castExp = std::make_shared<AST::Cast>(tgtType, exp);
+    auto castExp = arena.alloc<AST::Cast>(tgtType, exp);
     castExp->setDataType(std::make_optional(tgtType));
 
     return castExp;
 }
 
-bool isLvalue(const std::shared_ptr<AST::Expression> &exp)
+bool isLvalue(AST::Expression *exp)
 {
     static const std::unordered_set<AST::NodeType> lvalueNodeTypes = {
         AST::NodeType::Var,
@@ -38,7 +38,7 @@ bool isLvalue(const std::shared_ptr<AST::Expression> &exp)
 
     if (lvalueNodeTypes.count(exp->getType()) > 0)
         return true;
-    if (auto dotExp = std::dynamic_pointer_cast<AST::Dot>(exp))
+    if (auto dotExp = dynamic_cast<AST::Dot *>(exp))
         return isLvalue(dotExp->getStructOrUnion());
 
     return false;
@@ -58,9 +58,9 @@ bool isZeroInt(const std::shared_ptr<Constants::Const> &c)
         return false;
 }
 
-bool isNullPointerConstant(const std::shared_ptr<AST::Expression> &exp)
+bool isNullPointerConstant(AST::Expression *exp)
 {
-    if (auto c = std::dynamic_pointer_cast<AST::Constant>(exp))
+    if (auto c = dynamic_cast<AST::Constant *>(exp))
     {
         return isZeroInt(c->getConst());
     }
@@ -70,7 +70,7 @@ bool isNullPointerConstant(const std::shared_ptr<AST::Expression> &exp)
     }
 }
 
-Types::DataType getCommonPointerType(const std::shared_ptr<AST::Expression> &e1, const std::shared_ptr<AST::Expression> &e2)
+Types::DataType getCommonPointerType(AST::Expression *e1, AST::Expression *e2)
 {
     if (!e1->getDataType().has_value() || !e2->getDataType().has_value())
     {
@@ -92,7 +92,7 @@ Types::DataType getCommonPointerType(const std::shared_ptr<AST::Expression> &e1,
         throw std::runtime_error("Expressions have incompatible types");
 }
 
-std::shared_ptr<AST::Expression> convertByAssignment(const std::shared_ptr<AST::Expression> &exp, const Types::DataType &tgtType)
+AST::Expression *convertByAssignment(AST::Expression *exp, const Types::DataType &tgtType, ArenaAllocator &arena)
 {
     if (!exp->getDataType().has_value())
         throw std::runtime_error("Internal error: expression is not typechecked");
@@ -100,14 +100,14 @@ std::shared_ptr<AST::Expression> convertByAssignment(const std::shared_ptr<AST::
     if (exp->getDataType().value() == tgtType)
         return exp;
     else if (Types::isArithmetic(exp->getDataType().value()) && Types::isArithmetic(tgtType))
-        return convertTo(exp, tgtType);
+        return convertTo(exp, tgtType, arena);
     else if (isNullPointerConstant(exp) && Types::isPointerType(tgtType))
-        return convertTo(exp, tgtType);
+        return convertTo(exp, tgtType, arena);
     else if (
         (Types::isPointerType(tgtType) && Types::isVoidType(*Types::getPointerType(tgtType)->referencedType) && Types::isPointerType(exp->getDataType().value())) ||
         (Types::isPointerType(tgtType) && Types::isPointerType(exp->getDataType().value()) && Types::isVoidType(*Types::getPointerType(exp->getDataType().value())->referencedType)))
     {
-        return convertTo(exp, tgtType);
+        return convertTo(exp, tgtType, arena);
     }
     else
     {
@@ -144,30 +144,30 @@ TypeChecker::getCommonType(const Types::DataType &t1, const Types::DataType &t2)
 /*
 Convert a constant to static initializer, performing type converion if needed.
 */
-Symbols::InitialValue TypeChecker::toStaticInit(const Types::DataType &varType, const std::shared_ptr<AST::Initializer> &init)
+Symbols::InitialValue TypeChecker::toStaticInit(const Types::DataType &varType, AST::Initializer *init)
 {
     auto initList = staticInitHelper(std::make_shared<Types::DataType>(varType), init);
     return Symbols::makeInitial(initList);
 }
 
-std::shared_ptr<AST::Initializer>
+AST::Initializer *
 TypeChecker::makeZeroInit(const Types::DataType &type)
 {
-    auto scalar = [type](const std::shared_ptr<Constants::Const> &c)
+    auto scalar = [type, this](const std::shared_ptr<Constants::Const> &c)
     {
-        auto singleInit = std::make_shared<AST::SingleInit>(std::make_shared<AST::Constant>(c));
+        auto singleInit = _arena.alloc<AST::SingleInit>(_arena.alloc<AST::Constant>(c));
         singleInit->setDataType(std::make_optional(type));
         return singleInit;
     };
 
     if (auto arrType = Types::getArrayType(type))
     {
-        auto inits = std::vector<std::shared_ptr<AST::Initializer>>();
+        auto inits = std::vector<AST::Initializer *>();
         for (int i = 0; i < arrType->size; ++i)
         {
-            inits.push_back(makeZeroInit(arrType->elemType));
+            inits.push_back(makeZeroInit(*arrType->elemType));
         }
-        auto compoundInit = std::make_shared<AST::CompoundInit>(inits);
+        auto compoundInit = _arena.alloc<AST::CompoundInit>(inits);
         compoundInit->setDataType(std::make_optional(type));
         return compoundInit;
     }
@@ -175,10 +175,10 @@ TypeChecker::makeZeroInit(const Types::DataType &type)
     else if (auto strctType = Types::getStructType(type))
     {
         auto memberTypes = _typeTable.getMemberTypes(strctType->tag);
-        auto zeroInits = std::vector<std::shared_ptr<AST::Initializer>>();
+        auto zeroInits = std::vector<AST::Initializer *>();
         for (const auto &memberType : memberTypes)
             zeroInits.push_back(makeZeroInit(memberType));
-        auto compoundInit = std::make_shared<AST::CompoundInit>(zeroInits);
+        auto compoundInit = _arena.alloc<AST::CompoundInit>(zeroInits);
         compoundInit->setDataType(std::make_optional(type));
         return compoundInit;
     }
@@ -186,8 +186,8 @@ TypeChecker::makeZeroInit(const Types::DataType &type)
     else if (auto unionType = Types::getUnionType(type))
     {
         auto memberTypes = _typeTable.getMemberTypes(unionType->tag);
-        auto zeroInits = std::vector<std::shared_ptr<AST::Initializer>>{makeZeroInit(memberTypes[0])};
-        auto compoundInit = std::make_shared<AST::CompoundInit>(zeroInits);
+        auto zeroInits = std::vector<AST::Initializer *>{makeZeroInit(memberTypes[0])};
+        auto compoundInit = _arena.alloc<AST::CompoundInit>(zeroInits);
         compoundInit->setDataType(std::make_optional(type));
         return compoundInit;
     }
@@ -226,18 +226,18 @@ TypeChecker::makeZeroInit(const Types::DataType &type)
     }
 }
 
-TypeTableNS::TypeDef TypeChecker::buildStructDef(const std::vector<std::shared_ptr<AST::MemberDeclaration>> &members)
+TypeTableNS::TypeDef TypeChecker::buildStructDef(const std::vector<AST::MemberDeclaration *> &members)
 {
     int currentSize = 0;
     int currentAlignment = 1;
     std::map<std::string, TypeTableNS::MemberEntry> memberDefs{};
     std::vector<std::string> memberOrder;
 
-    for (const auto &member : members)
+    for (const auto member : members)
     {
         auto memberName = member->getMemberName();
         auto memberType = member->getMemberType();
-        auto memberAlignment = Types::getAlignment(memberType, _typeTable);
+        auto memberAlignment = Types::getAlignment(*memberType, _typeTable);
 
         auto offset = Rounding::roundAwayFromZero(memberAlignment, currentSize);
         auto memberEntry = TypeTableNS::MemberEntry(memberType, offset);
@@ -245,7 +245,7 @@ TypeTableNS::TypeDef TypeChecker::buildStructDef(const std::vector<std::shared_p
         memberDefs[memberName] = memberEntry;
         memberOrder.push_back(memberName);
 
-        currentSize = offset + Types::getSize(memberType, _typeTable);
+        currentSize = offset + Types::getSize(*memberType, _typeTable);
         currentAlignment = std::max(currentAlignment, memberAlignment);
     }
 
@@ -254,19 +254,19 @@ TypeTableNS::TypeDef TypeChecker::buildStructDef(const std::vector<std::shared_p
     return TypeTableNS::TypeDef(currentAlignment, finalSize, memberDefs, memberOrder);
 }
 
-TypeTableNS::TypeDef TypeChecker::buildUnionDef(const std::vector<std::shared_ptr<AST::MemberDeclaration>> &members)
+TypeTableNS::TypeDef TypeChecker::buildUnionDef(const std::vector<AST::MemberDeclaration *> &members)
 {
     int currentSize = 0;
     int currentAlignment = 1;
     std::map<std::string, TypeTableNS::MemberEntry> memberDefs{};
     std::vector<std::string> memberOrder;
 
-    for (const auto &member : members)
+    for (const auto member : members)
     {
         auto memberName = member->getMemberName();
         auto memberType = member->getMemberType();
-        auto memberSize = Types::getSize(memberType, _typeTable);
-        auto memberAlignment = Types::getAlignment(memberType, _typeTable);
+        auto memberSize = Types::getSize(*memberType, _typeTable);
+        auto memberAlignment = Types::getAlignment(*memberType, _typeTable);
 
         // All union members have offset 0
         auto memberEntry = TypeTableNS::MemberEntry(memberType, 0);
@@ -282,7 +282,7 @@ TypeTableNS::TypeDef TypeChecker::buildUnionDef(const std::vector<std::shared_pt
     return TypeTableNS::TypeDef(currentAlignment, finalSize, memberDefs, memberOrder);
 }
 
-void TypeChecker::validateTypeDefinition(const std::shared_ptr<AST::TypeDeclaration> &typeDef)
+void TypeChecker::validateTypeDefinition(AST::TypeDeclaration *typeDef)
 {
     auto strctOrUnion = typeDef->getStructOrUnion();
     auto tag = typeDef->getTag();
@@ -306,7 +306,7 @@ void TypeChecker::validateTypeDefinition(const std::shared_ptr<AST::TypeDeclarat
 
     // check for duplicate number names
     std::unordered_set<std::string> memberNames{};
-    for (const auto &member : members)
+    for (const auto member : members)
     {
         auto memberName = member->getMemberName();
         auto memberType = member->getMemberType();
@@ -392,8 +392,8 @@ void TypeChecker::validateType(const std::shared_ptr<Types::DataType> &type)
     }
 }
 
-std::shared_ptr<AST::Expression>
-TypeChecker::typeCheckScalar(const std::shared_ptr<AST::Expression> &exp)
+AST::Expression *
+TypeChecker::typeCheckScalar(AST::Expression *exp)
 {
     auto typedExp = typeCheckAndConvert(exp);
     if (Types::isScalar(typedExp->getDataType().value()))
@@ -402,7 +402,7 @@ TypeChecker::typeCheckScalar(const std::shared_ptr<AST::Expression> &exp)
         throw std::runtime_error("A scalar operand is required");
 }
 
-std::shared_ptr<AST::Dot> TypeChecker::typeCheckDotOperator(const std::shared_ptr<AST::Dot> &dot)
+AST::Dot *TypeChecker::typeCheckDotOperator(AST::Dot *dot)
 {
     auto typedStrctOrUnion = typeCheckAndConvert(dot->getStructOrUnion());
 
@@ -424,12 +424,12 @@ std::shared_ptr<AST::Dot> TypeChecker::typeCheckDotOperator(const std::shared_pt
     else
         throw std::runtime_error("Struct/union type" + tag + " has no member " + dot->getMember());
 
-    auto dotExp = std::make_shared<AST::Dot>(typedStrctOrUnion, dot->getMember());
+    auto dotExp = _arena.alloc<AST::Dot>(typedStrctOrUnion, dot->getMember());
     dotExp->setDataType(std::make_optional(memberTyp));
     return dotExp;
 }
 
-std::shared_ptr<AST::Arrow> TypeChecker::typeCheckArrowOperator(const std::shared_ptr<AST::Arrow> &arrow)
+AST::Arrow *TypeChecker::typeCheckArrowOperator(AST::Arrow *arrow)
 {
     auto typedStrctOrUnionPtr = typeCheckAndConvert(arrow->getStructOrUnion());
 
@@ -448,7 +448,7 @@ std::shared_ptr<AST::Arrow> TypeChecker::typeCheckArrowOperator(const std::share
     else if (auto unionType = Types::getUnionType(*ptrType->referencedType))
         tag = unionType->tag;
     else
-        throw std::runtime_error("Arrow operator can only be applied to pointers to complete  structure or union types");
+        throw std::runtime_error("Arrow operator can only be applied to pointers to complete structure or union types");
 
     // figure out member type
     auto innerTypMembers = _typeTable.getMembers(tag);
@@ -458,18 +458,18 @@ std::shared_ptr<AST::Arrow> TypeChecker::typeCheckArrowOperator(const std::share
     else
         throw std::runtime_error("Struct/union type" + tag + " has no member " + arrow->getMember());
 
-    auto arrowExp = std::make_shared<AST::Arrow>(typedStrctOrUnionPtr, arrow->getMember());
+    auto arrowExp = _arena.alloc<AST::Arrow>(typedStrctOrUnionPtr, arrow->getMember());
     arrowExp->setDataType(std::make_optional(memberTyp));
     return arrowExp;
 }
 
-std::shared_ptr<AST::SizeOfT>
-TypeChecker::typeCheckSizeOfT(const std::shared_ptr<AST::SizeOfT> &sizeOfT)
+AST::SizeOfT *
+TypeChecker::typeCheckSizeOfT(AST::SizeOfT *sizeOfT)
 {
     validateType(sizeOfT->getTypeName());
     if (Types::isComplete(*sizeOfT->getTypeName(), _typeTable))
     {
-        auto typeCheckedSizeOfT = std::make_shared<AST::SizeOfT>(sizeOfT->getTypeName());
+        auto typeCheckedSizeOfT = _arena.alloc<AST::SizeOfT>(sizeOfT->getTypeName());
         typeCheckedSizeOfT->setDataType(std::make_optional(Types::makeULongType()));
         return typeCheckedSizeOfT;
     }
@@ -479,13 +479,13 @@ TypeChecker::typeCheckSizeOfT(const std::shared_ptr<AST::SizeOfT> &sizeOfT)
     }
 }
 
-std::shared_ptr<AST::SizeOf>
-TypeChecker::typeCheckSizeOf(const std::shared_ptr<AST::SizeOf> &sizeOf)
+AST::SizeOf *
+TypeChecker::typeCheckSizeOf(AST::SizeOf *sizeOf)
 {
     auto typedInner = typeCheckExp(sizeOf->getInnerExp());
     if (Types::isComplete(typedInner->getDataType().value(), _typeTable))
     {
-        auto sizeOfExp = std::make_shared<AST::SizeOf>(typedInner);
+        auto sizeOfExp = _arena.alloc<AST::SizeOf>(typedInner);
         sizeOfExp->setDataType(std::make_optional(Types::makeULongType()));
         return sizeOfExp;
     }
@@ -495,23 +495,23 @@ TypeChecker::typeCheckSizeOf(const std::shared_ptr<AST::SizeOf> &sizeOf)
     }
 }
 
-std::shared_ptr<AST::String>
-TypeChecker::typeCheckString(const std::shared_ptr<AST::String> &string)
+AST::String *
+TypeChecker::typeCheckString(AST::String *string)
 {
-    auto e = std::make_shared<AST::String>(string->getStr());
+    auto e = _arena.alloc<AST::String>(string->getStr());
     e->setDataType(std::make_optional(Types::makeArrayType(std::make_shared<Types::DataType>(Types::makeCharType()), string->getStr().size() + 1)));
     return e;
 }
 
-std::shared_ptr<AST::Initializer>
-TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_ptr<AST::Initializer> &init)
+AST::Initializer *
+TypeChecker::typeCheckInit(const Types::DataType &targetType, AST::Initializer *init)
 {
-    if (auto singleInit = std::dynamic_pointer_cast<AST::SingleInit>(init))
+    if (auto singleInit = dynamic_cast<AST::SingleInit *>(init))
     {
         if (Types::isArrayType(targetType) && singleInit->getExp()->getType() == AST::NodeType::String)
         {
             auto arrType = Types::getArrayType(targetType);
-            auto string = std::dynamic_pointer_cast<AST::String>(singleInit->getExp());
+            auto string = static_cast<AST::String *>(singleInit->getExp());
             if (!Types::isCharacter(*arrType->elemType))
             {
                 throw std::runtime_error("Can't initialize non-character type with string literal");
@@ -522,7 +522,7 @@ TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_
             }
             else
             {
-                auto typecheckedInit = std::make_shared<AST::SingleInit>(string);
+                auto typecheckedInit = _arena.alloc<AST::SingleInit>(string);
                 typecheckedInit->setDataType(std::make_optional(targetType));
                 return typecheckedInit;
             }
@@ -530,13 +530,13 @@ TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_
         else
         {
             auto typeCheckedExp = typeCheckAndConvert(singleInit->getExp());
-            auto castExp = convertByAssignment(typeCheckedExp, targetType);
-            auto checkedSingleInit = std::make_shared<AST::SingleInit>(castExp);
+            auto castExp = convertByAssignment(typeCheckedExp, targetType, _arena);
+            auto checkedSingleInit = _arena.alloc<AST::SingleInit>(castExp);
             checkedSingleInit->setDataType(std::make_optional(targetType));
             return checkedSingleInit;
         }
     }
-    else if (auto compoundInit = std::dynamic_pointer_cast<AST::CompoundInit>(init))
+    else if (auto compoundInit = dynamic_cast<AST::CompoundInit *>(init))
     {
         if (auto arrType = Types::getArrayType(targetType))
         {
@@ -546,12 +546,12 @@ TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_
             }
             else
             {
-                auto typeCheckedInits = std::vector<std::shared_ptr<AST::Initializer>>();
-                for (const auto &init : compoundInit->getInits())
+                auto typeCheckedInits = std::vector<AST::Initializer *>();
+                for (const auto init : compoundInit->getInits())
                 {
                     typeCheckedInits.push_back(typeCheckInit(*arrType->elemType, init));
                 }
-                auto padding = std::vector<std::shared_ptr<AST::Initializer>>();
+                auto padding = std::vector<AST::Initializer *>();
 
                 for (size_t i = 0; i < (arrType->size - compoundInit->getInits().size()); i++)
                 {
@@ -559,7 +559,7 @@ TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_
                 }
 
                 typeCheckedInits.insert(typeCheckedInits.end(), padding.begin(), padding.end());
-                auto typeCheckedCompoundInit = std::make_shared<AST::CompoundInit>(typeCheckedInits);
+                auto typeCheckedCompoundInit = _arena.alloc<AST::CompoundInit>(typeCheckedInits);
                 typeCheckedCompoundInit->setDataType(std::make_optional(targetType));
                 return typeCheckedCompoundInit;
             }
@@ -577,7 +577,7 @@ TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_
                 auto initializedMembers = std::vector<Types::DataType>(memberTypes.begin(), memberTypes.begin() + inits.size());
                 auto uninitializedMembers = std::vector<Types::DataType>(memberTypes.begin() + inits.size(), memberTypes.end());
 
-                auto typeCheckedMembers = std::vector<std::shared_ptr<AST::Initializer>>();
+                auto typeCheckedMembers = std::vector<AST::Initializer *>();
 
                 for (size_t i = 0; i < initializedMembers.size(); i++)
                 {
@@ -586,7 +586,7 @@ TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_
                     typeCheckedMembers.push_back(typeCheckInit(memberType, init));
                 }
 
-                auto padding = std::vector<std::shared_ptr<AST::Initializer>>();
+                auto padding = std::vector<AST::Initializer *>();
 
                 for (size_t i = 0; i < uninitializedMembers.size(); i++)
                 {
@@ -595,7 +595,7 @@ TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_
                 }
 
                 typeCheckedMembers.insert(typeCheckedMembers.end(), padding.begin(), padding.end());
-                auto compoundInit = std::make_shared<AST::CompoundInit>(typeCheckedMembers);
+                auto compoundInit = _arena.alloc<AST::CompoundInit>(typeCheckedMembers);
                 compoundInit->setDataType(std::make_optional(targetType));
                 return compoundInit;
             }
@@ -613,7 +613,7 @@ TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_
                 auto memberType = _typeTable.getMemberTypes(unionType->tag)[0];
                 auto typeCheckedMember = typeCheckInit(memberType, elem);
                 // don't need to zero out trailing padding for non-static unions
-                auto compoundInit = std::make_shared<AST::CompoundInit>(std::vector<std::shared_ptr<AST::Initializer>>{typeCheckedMember});
+                auto compoundInit = _arena.alloc<AST::CompoundInit>(std::vector<AST::Initializer *>{typeCheckedMember});
                 compoundInit->setDataType(std::make_optional(targetType));
                 return compoundInit;
             }
@@ -629,8 +629,8 @@ TypeChecker::typeCheckInit(const Types::DataType &targetType, const std::shared_
     }
 }
 
-std::shared_ptr<AST::Cast>
-TypeChecker::typeCheckCast(const std::shared_ptr<AST::Cast> &cast)
+AST::Cast *
+TypeChecker::typeCheckCast(AST::Cast *cast)
 {
     auto targetType = cast->getTargetType();
     validateType(std::make_shared<Types::DataType>(targetType));
@@ -643,7 +643,7 @@ TypeChecker::typeCheckCast(const std::shared_ptr<AST::Cast> &cast)
 
     if (Types::isVoidType(targetType))
     {
-        auto castExp = std::make_shared<AST::Cast>(targetType, typedInner);
+        auto castExp = _arena.alloc<AST::Cast>(targetType, typedInner);
         castExp->setDataType(std::make_optional(targetType));
         return castExp;
     }
@@ -653,25 +653,25 @@ TypeChecker::typeCheckCast(const std::shared_ptr<AST::Cast> &cast)
     else if (!Types::isScalar(typedInner->getDataType().value()))
         throw std::runtime_error("Can only cast scalar expressions to non-void type");
 
-    auto castExp = std::make_shared<AST::Cast>(targetType, typedInner);
+    auto castExp = _arena.alloc<AST::Cast>(targetType, typedInner);
     castExp->setDataType(std::make_optional(targetType));
     return castExp;
 }
 
-std::shared_ptr<AST::Unary>
-TypeChecker::typeCheckNot(const std::shared_ptr<AST::Unary> &notUnary)
+AST::Unary *
+TypeChecker::typeCheckNot(AST::Unary *notUnary)
 {
     if (notUnary->getOp() != AST::UnaryOp::Not)
         throw std::runtime_error("Internal error: typeCheckNot called with non-Not operator");
 
     auto typedInner = typeCheckScalar(notUnary->getExp());
-    auto notExp = std::make_shared<AST::Unary>(AST::UnaryOp::Not, typedInner);
+    auto notExp = _arena.alloc<AST::Unary>(AST::UnaryOp::Not, typedInner);
     notExp->setDataType(std::make_optional(Types::makeIntType()));
     return notExp;
 }
 
-std::shared_ptr<AST::Unary>
-TypeChecker::typeCheckComplement(const std::shared_ptr<AST::Unary> &complUnary)
+AST::Unary *
+TypeChecker::typeCheckComplement(AST::Unary *complUnary)
 {
     if (complUnary->getOp() != AST::UnaryOp::Complement)
         throw std::runtime_error("Internal error: typeCheckComplement called with non-Complement operator");
@@ -681,15 +681,15 @@ TypeChecker::typeCheckComplement(const std::shared_ptr<AST::Unary> &complUnary)
         throw std::runtime_error("Bitwise complement only valid for integer types");
 
     // promote character types to int
-    typedInner = Types::isCharacter(typedInner->getDataType().value()) ? convertTo(typedInner, Types::makeIntType()) : typedInner;
+    typedInner = Types::isCharacter(typedInner->getDataType().value()) ? convertTo(typedInner, Types::makeIntType(), _arena) : typedInner;
 
-    auto complExp = std::make_shared<AST::Unary>(AST::UnaryOp::Complement, typedInner);
+    auto complExp = _arena.alloc<AST::Unary>(AST::UnaryOp::Complement, typedInner);
     complExp->setDataType(typedInner->getDataType());
     return complExp;
 }
 
-std::shared_ptr<AST::Unary>
-TypeChecker::typeCheckNegate(const std::shared_ptr<AST::Unary> &negUnary)
+AST::Unary *
+TypeChecker::typeCheckNegate(AST::Unary *negUnary)
 {
     if (negUnary->getOp() != AST::UnaryOp::Negate)
         throw std::runtime_error("Internal error: typeCheckNegate called with non-Negate operator");
@@ -699,9 +699,9 @@ TypeChecker::typeCheckNegate(const std::shared_ptr<AST::Unary> &negUnary)
     if (Types::isArithmetic(typedInner->getDataType().value()))
     {
         // promote character types to int
-        typedInner = Types::isCharacter(typedInner->getDataType().value()) ? convertTo(typedInner, Types::makeIntType()) : typedInner;
+        typedInner = Types::isCharacter(typedInner->getDataType().value()) ? convertTo(typedInner, Types::makeIntType(), _arena) : typedInner;
 
-        auto negExp = std::make_shared<AST::Unary>(AST::UnaryOp::Negate, typedInner);
+        auto negExp = _arena.alloc<AST::Unary>(AST::UnaryOp::Negate, typedInner);
         negExp->setDataType(typedInner->getDataType());
         return negExp;
     }
@@ -710,13 +710,13 @@ TypeChecker::typeCheckNegate(const std::shared_ptr<AST::Unary> &negUnary)
     return nullptr;
 }
 
-std::shared_ptr<AST::Unary>
-TypeChecker::typeCheckIncrDecr(const std::shared_ptr<AST::Unary> &incrDecrUnary)
+AST::Unary *
+TypeChecker::typeCheckIncrDecr(AST::Unary *incrDecrUnary)
 {
     auto typedInner = typeCheckAndConvert(incrDecrUnary->getExp());
     if (isLvalue(typedInner) && (Types::isArithmetic(typedInner->getDataType().value()) || Types::isCompletePointer(typedInner->getDataType().value(), _typeTable)))
     {
-        auto typedExp = std::make_shared<AST::Unary>(incrDecrUnary->getOp(), typedInner);
+        auto typedExp = _arena.alloc<AST::Unary>(incrDecrUnary->getOp(), typedInner);
         typedExp->setDataType(typedInner->getDataType());
         return typedExp;
     }
@@ -727,18 +727,18 @@ TypeChecker::typeCheckIncrDecr(const std::shared_ptr<AST::Unary> &incrDecrUnary)
     return nullptr;
 }
 
-std::shared_ptr<AST::Binary>
-TypeChecker::typeCheckLogical(const std::shared_ptr<AST::Binary> &logicalBinary)
+AST::Binary *
+TypeChecker::typeCheckLogical(AST::Binary *logicalBinary)
 {
     auto typedE1 = typeCheckScalar(logicalBinary->getExp1());
     auto typedE2 = typeCheckScalar(logicalBinary->getExp2());
-    auto typedBinExp = std::make_shared<AST::Binary>(logicalBinary->getOp(), typedE1, typedE2);
+    auto typedBinExp = _arena.alloc<AST::Binary>(logicalBinary->getOp(), typedE1, typedE2);
     typedBinExp->setDataType(std::make_optional(Types::makeIntType()));
     return typedBinExp;
 }
 
-std::shared_ptr<AST::Binary>
-TypeChecker::typeCheckAddition(const std::shared_ptr<AST::Binary> &addition)
+AST::Binary *
+TypeChecker::typeCheckAddition(AST::Binary *addition)
 {
     auto typedE1 = typeCheckAndConvert(addition->getExp1());
     auto typedE2 = typeCheckAndConvert(addition->getExp2());
@@ -746,23 +746,23 @@ TypeChecker::typeCheckAddition(const std::shared_ptr<AST::Binary> &addition)
     if (Types::isArithmetic(typedE1->getDataType().value()) && Types::isArithmetic(typedE2->getDataType().value()))
     {
         auto commonType = getCommonType(typedE1->getDataType().value(), typedE2->getDataType().value());
-        auto convertedE1 = convertTo(typedE1, commonType);
-        auto convertedE2 = convertTo(typedE2, commonType);
-        auto addExp = std::make_shared<AST::Binary>(AST::BinaryOp::Add, convertedE1, convertedE2);
+        auto convertedE1 = convertTo(typedE1, commonType, _arena);
+        auto convertedE2 = convertTo(typedE2, commonType, _arena);
+        auto addExp = _arena.alloc<AST::Binary>(AST::BinaryOp::Add, convertedE1, convertedE2);
         addExp->setDataType(std::make_optional(commonType));
         return addExp;
     }
     else if (Types::isCompletePointer(typedE1->getDataType().value(), _typeTable) && Types::isInteger(typedE2->getDataType().value()))
     {
-        auto convertedE2 = convertTo(typedE2, Types::makeLongType());
-        auto addExp = std::make_shared<AST::Binary>(AST::BinaryOp::Add, typedE1, convertedE2);
+        auto convertedE2 = convertTo(typedE2, Types::makeLongType(), _arena);
+        auto addExp = _arena.alloc<AST::Binary>(AST::BinaryOp::Add, typedE1, convertedE2);
         addExp->setDataType(typedE1->getDataType());
         return addExp;
     }
     else if (Types::isCompletePointer(typedE2->getDataType().value(), _typeTable) && Types::isInteger(typedE1->getDataType().value()))
     {
-        auto convertedE1 = convertTo(typedE1, Types::makeLongType());
-        auto addExp = std::make_shared<AST::Binary>(AST::BinaryOp::Add, convertedE1, typedE2);
+        auto convertedE1 = convertTo(typedE1, Types::makeLongType(), _arena);
+        auto addExp = _arena.alloc<AST::Binary>(AST::BinaryOp::Add, convertedE1, typedE2);
         addExp->setDataType(typedE2->getDataType());
         return addExp;
     }
@@ -772,8 +772,8 @@ TypeChecker::typeCheckAddition(const std::shared_ptr<AST::Binary> &addition)
     }
 }
 
-std::shared_ptr<AST::Binary>
-TypeChecker::typeCheckSubtraction(const std::shared_ptr<AST::Binary> &subtraction)
+AST::Binary *
+TypeChecker::typeCheckSubtraction(AST::Binary *subtraction)
 {
     auto typedE1 = typeCheckAndConvert(subtraction->getExp1());
     auto typedE2 = typeCheckAndConvert(subtraction->getExp2());
@@ -781,22 +781,22 @@ TypeChecker::typeCheckSubtraction(const std::shared_ptr<AST::Binary> &subtractio
     if (Types::isArithmetic(typedE1->getDataType().value()) && Types::isArithmetic(typedE2->getDataType().value()))
     {
         auto commonType = getCommonType(typedE1->getDataType().value(), typedE2->getDataType().value());
-        auto convertedE1 = convertTo(typedE1, commonType);
-        auto convertedE2 = convertTo(typedE2, commonType);
-        auto subExp = std::make_shared<AST::Binary>(AST::BinaryOp::Subtract, convertedE1, convertedE2);
+        auto convertedE1 = convertTo(typedE1, commonType, _arena);
+        auto convertedE2 = convertTo(typedE2, commonType, _arena);
+        auto subExp = _arena.alloc<AST::Binary>(AST::BinaryOp::Subtract, convertedE1, convertedE2);
         subExp->setDataType(std::make_optional(commonType));
         return subExp;
     }
     else if (Types::isCompletePointer(typedE1->getDataType().value(), _typeTable) && Types::isInteger(typedE2->getDataType().value()))
     {
-        auto convertedE2 = convertTo(typedE2, Types::makeLongType());
-        auto subExp = std::make_shared<AST::Binary>(AST::BinaryOp::Subtract, typedE1, convertedE2);
+        auto convertedE2 = convertTo(typedE2, Types::makeLongType(), _arena);
+        auto subExp = _arena.alloc<AST::Binary>(AST::BinaryOp::Subtract, typedE1, convertedE2);
         subExp->setDataType(typedE1->getDataType());
         return subExp;
     }
     else if (Types::isCompletePointer(typedE1->getDataType().value(), _typeTable) && typedE1->getDataType().value() == typedE2->getDataType().value())
     {
-        auto subExp = std::make_shared<AST::Binary>(AST::BinaryOp::Subtract, typedE1, typedE2);
+        auto subExp = _arena.alloc<AST::Binary>(AST::BinaryOp::Subtract, typedE1, typedE2);
         subExp->setDataType(std::make_optional(Types::makeLongType()));
         return subExp;
     }
@@ -806,8 +806,8 @@ TypeChecker::typeCheckSubtraction(const std::shared_ptr<AST::Binary> &subtractio
     }
 }
 
-std::shared_ptr<AST::Binary>
-TypeChecker::typeCheckMultiplicative(const std::shared_ptr<AST::Binary> &multiplicative)
+AST::Binary *
+TypeChecker::typeCheckMultiplicative(AST::Binary *multiplicative)
 {
     auto typedE1 = typeCheckAndConvert(multiplicative->getExp1());
     auto typedE2 = typeCheckAndConvert(multiplicative->getExp2());
@@ -815,9 +815,9 @@ TypeChecker::typeCheckMultiplicative(const std::shared_ptr<AST::Binary> &multipl
     if (Types::isArithmetic(typedE1->getDataType().value()) && Types::isArithmetic(typedE2->getDataType().value()))
     {
         auto commonType = getCommonType(typedE1->getDataType().value(), typedE2->getDataType().value());
-        auto convertedE1 = convertTo(typedE1, commonType);
-        auto convertedE2 = convertTo(typedE2, commonType);
-        auto binExp = std::make_shared<AST::Binary>(multiplicative->getOp(), convertedE1, convertedE2);
+        auto convertedE1 = convertTo(typedE1, commonType, _arena);
+        auto convertedE2 = convertTo(typedE2, commonType, _arena);
+        auto binExp = _arena.alloc<AST::Binary>(multiplicative->getOp(), convertedE1, convertedE2);
 
         if (multiplicative->getOp() == AST::BinaryOp::Remainder && Types::isDoubleType(commonType))
         {
@@ -839,8 +839,8 @@ TypeChecker::typeCheckMultiplicative(const std::shared_ptr<AST::Binary> &multipl
     throw std::runtime_error("Multiplicative operations not permitted on pointers");
 }
 
-std::shared_ptr<AST::Binary>
-TypeChecker::typeCheckEquality(const std::shared_ptr<AST::Binary> &equality)
+AST::Binary *
+TypeChecker::typeCheckEquality(AST::Binary *equality)
 {
     auto typedE1 = typeCheckAndConvert(equality->getExp1());
     auto typedE2 = typeCheckAndConvert(equality->getExp2());
@@ -860,15 +860,15 @@ TypeChecker::typeCheckEquality(const std::shared_ptr<AST::Binary> &equality)
         throw std::runtime_error("Invalid operands for equality");
     }
 
-    auto convertedE1 = convertTo(typedE1, commonType);
-    auto convertedE2 = convertTo(typedE2, commonType);
-    auto binExp = std::make_shared<AST::Binary>(equality->getOp(), convertedE1, convertedE2);
+    auto convertedE1 = convertTo(typedE1, commonType, _arena);
+    auto convertedE2 = convertTo(typedE2, commonType, _arena);
+    auto binExp = _arena.alloc<AST::Binary>(equality->getOp(), convertedE1, convertedE2);
     binExp->setDataType(std::make_optional(Types::makeIntType()));
     return binExp;
 }
 
-std::shared_ptr<AST::Binary>
-TypeChecker::typeCheckComparison(const std::shared_ptr<AST::Binary> &comparison)
+AST::Binary *
+TypeChecker::typeCheckComparison(AST::Binary *comparison)
 {
     auto typedE1 = typeCheckAndConvert(comparison->getExp1());
     auto typedE2 = typeCheckAndConvert(comparison->getExp2());
@@ -888,15 +888,15 @@ TypeChecker::typeCheckComparison(const std::shared_ptr<AST::Binary> &comparison)
         throw std::runtime_error("Invalid types for comparison");
     }
 
-    auto convertedE1 = convertTo(typedE1, commonType);
-    auto convertedE2 = convertTo(typedE2, commonType);
-    auto binaryExp = std::make_shared<AST::Binary>(comparison->getOp(), convertedE1, convertedE2);
+    auto convertedE1 = convertTo(typedE1, commonType, _arena);
+    auto convertedE2 = convertTo(typedE2, commonType, _arena);
+    auto binaryExp = _arena.alloc<AST::Binary>(comparison->getOp(), convertedE1, convertedE2);
     binaryExp->setDataType(std::make_optional(Types::makeIntType()));
     return binaryExp;
 }
 
-std::shared_ptr<AST::Binary>
-TypeChecker::typeCheckBitwise(const std::shared_ptr<AST::Binary> &bitwise)
+AST::Binary *
+TypeChecker::typeCheckBitwise(AST::Binary *bitwise)
 {
     auto typedE1 = typeCheckAndConvert(bitwise->getExp1());
     auto typedE2 = typeCheckAndConvert(bitwise->getExp2());
@@ -908,16 +908,16 @@ TypeChecker::typeCheckBitwise(const std::shared_ptr<AST::Binary> &bitwise)
     else
     {
         auto commonType = getCommonType(typedE1->getDataType().value(), typedE2->getDataType().value());
-        auto convertedE1 = convertTo(typedE1, commonType);
-        auto convertedE2 = convertTo(typedE2, commonType);
-        auto binExp = std::make_shared<AST::Binary>(bitwise->getOp(), convertedE1, convertedE2);
+        auto convertedE1 = convertTo(typedE1, commonType, _arena);
+        auto convertedE2 = convertTo(typedE2, commonType, _arena);
+        auto binExp = _arena.alloc<AST::Binary>(bitwise->getOp(), convertedE1, convertedE2);
         binExp->setDataType(std::make_optional(commonType));
         return binExp;
     }
 }
 
-std::shared_ptr<AST::Binary>
-TypeChecker::typeCheckBitShift(const std::shared_ptr<AST::Binary> &bitShiftBinary)
+AST::Binary *
+TypeChecker::typeCheckBitShift(AST::Binary *bitShiftBinary)
 {
     auto typedE1 = typeCheckAndConvert(bitShiftBinary->getExp1());
     auto typedE2 = typeCheckAndConvert(bitShiftBinary->getExp2());
@@ -929,18 +929,18 @@ TypeChecker::typeCheckBitShift(const std::shared_ptr<AST::Binary> &bitShiftBinar
     else
     {
         // promote borht operands from character to int type
-        typedE1 = Types::isCharacter(typedE1->getDataType().value()) ? convertTo(typedE1, Types::makeIntType()) : typedE1;
-        typedE2 = Types::isCharacter(typedE2->getDataType().value()) ? convertTo(typedE2, Types::makeIntType()) : typedE2;
+        typedE1 = Types::isCharacter(typedE1->getDataType().value()) ? convertTo(typedE1, Types::makeIntType(), _arena) : typedE1;
+        typedE2 = Types::isCharacter(typedE2->getDataType().value()) ? convertTo(typedE2, Types::makeIntType(), _arena) : typedE2;
 
         // Don't perform usual arithmetic conversions; result has type of left operand
-        auto typedBinExp = std::make_shared<AST::Binary>(bitShiftBinary->getOp(), typedE1, typedE2);
+        auto typedBinExp = _arena.alloc<AST::Binary>(bitShiftBinary->getOp(), typedE1, typedE2);
         typedBinExp->setDataType(typedE1->getDataType());
         return typedBinExp;
     }
 }
 
-std::shared_ptr<AST::Dereference>
-TypeChecker::typeCheckDereference(const std::shared_ptr<AST::Dereference> &dereference)
+AST::Dereference *
+TypeChecker::typeCheckDereference(AST::Dereference *dereference)
 {
     auto typedInner = typeCheckAndConvert(dereference->getInnerExp());
 
@@ -948,7 +948,7 @@ TypeChecker::typeCheckDereference(const std::shared_ptr<AST::Dereference> &deref
         throw std::runtime_error("Can't dereference pointer to void");
     else if (auto pointerType = Types::getPointerType(typedInner->getDataType().value()))
     {
-        auto derefExp = std::make_shared<AST::Dereference>(typedInner);
+        auto derefExp = _arena.alloc<AST::Dereference>(typedInner);
         derefExp->setDataType(std::make_optional(*pointerType->referencedType));
         return derefExp;
     }
@@ -958,14 +958,14 @@ TypeChecker::typeCheckDereference(const std::shared_ptr<AST::Dereference> &deref
     }
 }
 
-std::shared_ptr<AST::AddrOf>
-TypeChecker::typeCheckAddrOf(const std::shared_ptr<AST::AddrOf> &addrOf)
+AST::AddrOf *
+TypeChecker::typeCheckAddrOf(AST::AddrOf *addrOf)
 {
     auto typedInner = typeCheckExp(addrOf->getInnerExp());
     if (isLvalue(typedInner))
     {
         auto innerType = std::make_shared<Types::DataType>(typedInner->getDataType().value());
-        auto addrExp = std::make_shared<AST::AddrOf>(typedInner);
+        auto addrExp = _arena.alloc<AST::AddrOf>(typedInner);
         addrExp->setDataType(std::make_optional(Types::makePointerType(innerType)));
         return addrExp;
     }
@@ -975,26 +975,26 @@ TypeChecker::typeCheckAddrOf(const std::shared_ptr<AST::AddrOf> &addrOf)
     }
 }
 
-std::shared_ptr<AST::Subscript>
-TypeChecker::typeCheckSubscript(const std::shared_ptr<AST::Subscript> &subscript)
+AST::Subscript *
+TypeChecker::typeCheckSubscript(AST::Subscript *subscript)
 {
     auto typedE1 = typeCheckAndConvert(subscript->getExp1());
     auto typedE2 = typeCheckAndConvert(subscript->getExp2());
 
     Types::DataType ptrType;
-    std::shared_ptr<AST::Expression> convertedE1;
-    std::shared_ptr<AST::Expression> convertedE2;
+    AST::Expression *convertedE1;
+    AST::Expression *convertedE2;
 
     if (Types::isCompletePointer(typedE1->getDataType().value(), _typeTable) && Types::isInteger(typedE2->getDataType().value()))
     {
         ptrType = typedE1->getDataType().value();
         convertedE1 = typedE1;
-        convertedE2 = convertTo(typedE2, Types::makeLongType());
+        convertedE2 = convertTo(typedE2, Types::makeLongType(), _arena);
     }
     else if (Types::isCompletePointer(typedE2->getDataType().value(), _typeTable) && Types::isInteger(typedE1->getDataType().value()))
     {
         ptrType = typedE2->getDataType().value();
-        convertedE1 = convertTo(typedE1, Types::makeLongType());
+        convertedE1 = convertTo(typedE1, Types::makeLongType(), _arena);
         convertedE2 = typedE2;
     }
     else
@@ -1013,13 +1013,13 @@ TypeChecker::typeCheckSubscript(const std::shared_ptr<AST::Subscript> &subscript
         throw std::runtime_error("Internal error: expected pointer type for subscript operation");
     }
 
-    auto subscriptExp = std::make_shared<AST::Subscript>(convertedE1, convertedE2);
+    auto subscriptExp = _arena.alloc<AST::Subscript>(convertedE1, convertedE2);
     subscriptExp->setDataType(std::make_optional(resultType));
     return subscriptExp;
 }
 
-std::shared_ptr<AST::Expression>
-TypeChecker::typeCheckAndConvert(const std::shared_ptr<AST::Expression> &exp)
+AST::Expression *
+TypeChecker::typeCheckAndConvert(AST::Expression *exp)
 {
     auto typedExp = typeCheckExp(exp);
     const auto &dt = typedExp->getDataType().value();
@@ -1029,7 +1029,7 @@ TypeChecker::typeCheckAndConvert(const std::shared_ptr<AST::Expression> &exp)
 
     if (auto arrType = Types::getArrayType(dt))
     {
-        auto addrExp = std::make_shared<AST::AddrOf>(typedExp);
+        auto addrExp = _arena.alloc<AST::AddrOf>(typedExp);
         addrExp->setDataType(std::make_optional(Types::makePointerType(arrType->elemType)));
         return addrExp;
     }
@@ -1038,15 +1038,15 @@ TypeChecker::typeCheckAndConvert(const std::shared_ptr<AST::Expression> &exp)
 }
 
 std::vector<std::shared_ptr<Initializers::StaticInit>>
-TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, const std::shared_ptr<AST::Initializer> &init)
+TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, AST::Initializer *init)
 {
-    if (init->getType() == AST::NodeType::SingleInit && std::dynamic_pointer_cast<AST::SingleInit>(init)->getExp()->getType() == AST::NodeType::String)
+    if (init->getType() == AST::NodeType::SingleInit && static_cast<AST::SingleInit *>(init)->getExp()->getType() == AST::NodeType::String)
     {
         if (Types::isArrayType(*varType))
         {
             auto arrType = Types::getArrayType(*varType);
-            auto singleInit = std::dynamic_pointer_cast<AST::SingleInit>(init);
-            auto string = std::dynamic_pointer_cast<AST::String>(singleInit->getExp());
+            auto singleInit = static_cast<AST::SingleInit *>(init);
+            auto string = static_cast<AST::String *>(singleInit->getExp());
 
             if (Types::isCharacter(*arrType->elemType))
             {
@@ -1076,8 +1076,8 @@ TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, c
 
         if (Types::isPointerType(*varType) && Types::isCharType(*Types::getPointerType(*varType)->referencedType))
         {
-            auto singleInit = std::dynamic_pointer_cast<AST::SingleInit>(init);
-            auto string = std::dynamic_pointer_cast<AST::String>(singleInit->getExp());
+            auto singleInit = static_cast<AST::SingleInit *>(init);
+            auto string = static_cast<AST::String *>(singleInit->getExp());
 
             auto strId = _symbolTable.addString(string->getStr());
             return {
@@ -1091,7 +1091,7 @@ TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, c
     else if (Types::isStructType(*varType) && init->getType() == AST::NodeType::CompoundInit)
     {
         auto strctType = Types::getStructType(*varType);
-        auto compoundInit = std::dynamic_pointer_cast<AST::CompoundInit>(init);
+        auto compoundInit = static_cast<AST::CompoundInit *>(init);
 
         auto members = _typeTable.getFlattenMembers(strctType->tag);
 
@@ -1115,7 +1115,7 @@ TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, c
                 auto moreStaticInits = staticInitHelper(memb.memberType, init);
                 currentInits.insert(currentInits.end(), padding.begin(), padding.end());
                 currentInits.insert(currentInits.end(), moreStaticInits.begin(), moreStaticInits.end());
-                currentOffset = memb.offset + Types::getSize(memb.memberType, _typeTable);
+                currentOffset = memb.offset + Types::getSize(*memb.memberType, _typeTable);
             }
 
             auto structSize = Types::getSize(*varType, _typeTable);
@@ -1130,7 +1130,7 @@ TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, c
     else if (Types::isUnionType(*varType) && init->getType() == AST::NodeType::CompoundInit)
     {
         auto unionType = Types::getUnionType(*varType);
-        auto compoundInit = std::dynamic_pointer_cast<AST::CompoundInit>(init);
+        auto compoundInit = static_cast<AST::CompoundInit *>(init);
 
         // Union initializer list must have one element, initializing first member
         if (compoundInit->getInits().size() != 1)
@@ -1170,10 +1170,10 @@ TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, c
         init->getType() == AST::NodeType::SingleInit &&
         [&]
         {
-            auto singleInit = std::dynamic_pointer_cast<AST::SingleInit>(init);
+            auto singleInit = static_cast<AST::SingleInit *>(init);
             if (!singleInit)
                 return false;
-            auto constExp = std::dynamic_pointer_cast<AST::Constant>(singleInit->getExp());
+            auto constExp = dynamic_cast<AST::Constant *>(singleInit->getExp());
             return constExp && isZeroInt(constExp->getConst());
         }())
     {
@@ -1183,9 +1183,9 @@ TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, c
     {
         throw std::runtime_error("Invalid static initializer for pointer");
     }
-    else if (auto singleInit = std::dynamic_pointer_cast<AST::SingleInit>(init))
+    else if (auto singleInit = dynamic_cast<AST::SingleInit *>(init))
     {
-        if (auto constExp = std::dynamic_pointer_cast<AST::Constant>(singleInit->getExp()))
+        if (auto constExp = dynamic_cast<AST::Constant *>(singleInit->getExp()))
         {
             if (Types::isArithmetic(*varType))
             {
@@ -1223,12 +1223,12 @@ TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, c
             throw std::runtime_error("non-constant initializer");
         }
     }
-    else if (auto compoundInit = std::dynamic_pointer_cast<AST::CompoundInit>(init))
+    else if (auto compoundInit = dynamic_cast<AST::CompoundInit *>(init))
     {
         if (auto arrType = Types::getArrayType(*varType))
         {
             auto staticInits = std::vector<std::shared_ptr<Initializers::StaticInit>>{};
-            for (auto &init : compoundInit->getInits())
+            for (auto init : compoundInit->getInits())
             {
                 auto subInits = staticInitHelper(arrType->elemType, init);
                 staticInits.insert(staticInits.end(), subInits.begin(), subInits.end());
@@ -1265,11 +1265,11 @@ TypeChecker::staticInitHelper(const std::shared_ptr<Types::DataType> &varType, c
     }
 }
 
-std::shared_ptr<AST::Var>
-TypeChecker::typeCheckVar(const std::shared_ptr<AST::Var> &var)
+AST::Var *
+TypeChecker::typeCheckVar(AST::Var *var)
 {
     auto vType = _symbolTable.get(var->getName()).type;
-    auto e = std::make_shared<AST::Var>(var->getName());
+    auto e = _arena.alloc<AST::Var>(var->getName());
 
     if (Types::isFunType(vType))
         throw std::runtime_error("Tried to use function name as variable");
@@ -1278,25 +1278,25 @@ TypeChecker::typeCheckVar(const std::shared_ptr<AST::Var> &var)
     return e;
 }
 
-std::shared_ptr<AST::Constant>
-TypeChecker::typeCheckConstant(const std::shared_ptr<AST::Constant> &c)
+AST::Constant *
+TypeChecker::typeCheckConstant(AST::Constant *c)
 {
-    auto e = std::make_shared<AST::Constant>(c->getConst());
+    auto e = _arena.alloc<AST::Constant>(c->getConst());
 
     e->setDataType(std::make_optional(Constants::typeOfConst(*c->getConst())));
     return e;
 }
 
-std::shared_ptr<AST::Assignment>
-TypeChecker::typeCheckAssignment(const std::shared_ptr<AST::Assignment> &assignment)
+AST::Assignment *
+TypeChecker::typeCheckAssignment(AST::Assignment *assignment)
 {
     auto typedLhs = typeCheckAndConvert(assignment->getLeftExp());
     if (isLvalue(typedLhs))
     {
         auto lhsType = typedLhs->getDataType().value();
         auto typedRhs = typeCheckAndConvert(assignment->getRightExp());
-        auto convertedRhs = convertByAssignment(typedRhs, lhsType);
-        auto assignExp = std::make_shared<AST::Assignment>(typedLhs, convertedRhs);
+        auto convertedRhs = convertByAssignment(typedRhs, lhsType, _arena);
+        auto assignExp = _arena.alloc<AST::Assignment>(typedLhs, convertedRhs);
         assignExp->setDataType(std::make_optional(lhsType));
         return assignExp;
     }
@@ -1306,8 +1306,8 @@ TypeChecker::typeCheckAssignment(const std::shared_ptr<AST::Assignment> &assignm
     }
 }
 
-std::shared_ptr<AST::CompoundAssignment>
-TypeChecker::typeCheckCompoundAssignment(const std::shared_ptr<AST::CompoundAssignment> &compoundAssign)
+AST::CompoundAssignment *
+TypeChecker::typeCheckCompoundAssignment(AST::CompoundAssignment *compoundAssign)
 {
     auto typedLhs = typeCheckAndConvert(compoundAssign->getLeftExp());
     if (isLvalue(typedLhs))
@@ -1347,26 +1347,26 @@ TypeChecker::typeCheckCompoundAssignment(const std::shared_ptr<AST::CompoundAssi
         }
 
         Types::DataType resultType;
-        std::shared_ptr<AST::Expression> convertedRhs;
+        AST::Expression *convertedRhs;
 
         if (compoundAssign->getOp() == AST::BinaryOp::BitShiftLeft || compoundAssign->getOp() == AST::BinaryOp::BitShiftRight)
         {
             // Apply integer type promotions to >>= and <<=, but don't convert to common type
             lhsType = Types::isCharacter(lhsType) ? Types::makeIntType() : lhsType;
             resultType = lhsType;
-            convertedRhs = Types::isCharacter(typedRhs->getDataType().value()) ? convertTo(typedRhs, Types::makeIntType()) : typedRhs;
+            convertedRhs = Types::isCharacter(typedRhs->getDataType().value()) ? convertTo(typedRhs, Types::makeIntType(), _arena) : typedRhs;
         }
         else if (Types::isPointerType(lhsType))
         {
             // For += and -= with pointers, convert RHS to Long and leave LHS type as result type
             resultType = lhsType;
-            convertedRhs = convertTo(typedRhs, Types::makeLongType());
+            convertedRhs = convertTo(typedRhs, Types::makeLongType(), _arena);
         }
         else
         {
             auto commonType = getCommonType(lhsType, rhsType);
             resultType = commonType;
-            convertedRhs = convertTo(typedRhs, commonType);
+            convertedRhs = convertTo(typedRhs, commonType, _arena);
         }
 
         // IMPORTANT: this may involve several implicit casts:
@@ -1376,7 +1376,7 @@ TypeChecker::typeCheckCompoundAssignment(const std::shared_ptr<AST::CompoundAssi
         // We cannot add Cast expressions for the last two because LHS should be evaluated only once,
         // so we don't have two separate places to put Cast expression in this AST node. But we have
         // enough type information to allow us to insert these casts during TACKY generation
-        auto typedCompoundAssign = std::make_shared<AST::CompoundAssignment>(compoundAssign->getOp(), typedLhs, convertedRhs, std::make_optional(resultType));
+        auto typedCompoundAssign = _arena.alloc<AST::CompoundAssignment>(compoundAssign->getOp(), typedLhs, convertedRhs, std::make_optional(resultType));
         typedCompoundAssign->setDataType(std::make_optional(lhsType));
         return typedCompoundAssign;
     }
@@ -1386,8 +1386,8 @@ TypeChecker::typeCheckCompoundAssignment(const std::shared_ptr<AST::CompoundAssi
     }
 }
 
-std::shared_ptr<AST::PostfixDecr>
-TypeChecker::typeCheckPostfixDecr(const std::shared_ptr<AST::PostfixDecr> &postfixDecr)
+AST::PostfixDecr *
+TypeChecker::typeCheckPostfixDecr(AST::PostfixDecr *postfixDecr)
 {
     auto typedExp = typeCheckAndConvert(postfixDecr->getExp());
     if (isLvalue(typedExp) && (Types::isArithmetic(typedExp->getDataType().value()) || Types::isCompletePointer(typedExp->getDataType().value(), _typeTable)))
@@ -1395,7 +1395,7 @@ TypeChecker::typeCheckPostfixDecr(const std::shared_ptr<AST::PostfixDecr> &postf
         // Result has same value as e; no conversions required.
         // We need to convert integer "1" to their common type, but that will always be the same type as e, at least w/ types we've added so far
         auto resultType = typedExp->getDataType().value();
-        auto typedPostfixDecr = std::make_shared<AST::PostfixDecr>(typedExp);
+        auto typedPostfixDecr = _arena.alloc<AST::PostfixDecr>(typedExp);
         typedPostfixDecr->setDataType(std::make_optional(resultType));
         return typedPostfixDecr;
     }
@@ -1405,15 +1405,15 @@ TypeChecker::typeCheckPostfixDecr(const std::shared_ptr<AST::PostfixDecr> &postf
     }
 }
 
-std::shared_ptr<AST::PostfixIncr>
-TypeChecker::typeCheckPostfixIncr(const std::shared_ptr<AST::PostfixIncr> &postfixIncr)
+AST::PostfixIncr *
+TypeChecker::typeCheckPostfixIncr(AST::PostfixIncr *postfixIncr)
 {
     auto typedExp = typeCheckAndConvert(postfixIncr->getExp());
     if (isLvalue(typedExp) && (Types::isArithmetic(typedExp->getDataType().value()) || Types::isCompletePointer(typedExp->getDataType().value(), _typeTable)))
     {
         // Same deal as postfix decrement
         auto resultType = typedExp->getDataType().value();
-        auto typedPostfixIncr = std::make_shared<AST::PostfixIncr>(typedExp);
+        auto typedPostfixIncr = _arena.alloc<AST::PostfixIncr>(typedExp);
         typedPostfixIncr->setDataType(std::make_optional(resultType));
         return typedPostfixIncr;
     }
@@ -1423,8 +1423,8 @@ TypeChecker::typeCheckPostfixIncr(const std::shared_ptr<AST::PostfixIncr> &postf
     }
 }
 
-std::shared_ptr<AST::Conditional>
-TypeChecker::typeCheckConditional(const std::shared_ptr<AST::Conditional> &conditional)
+AST::Conditional *
+TypeChecker::typeCheckConditional(AST::Conditional *conditional)
 {
     auto typedCondition = typeCheckScalar(conditional->getCondition());
     auto typedThen = typeCheckAndConvert(conditional->getThen());
@@ -1445,16 +1445,16 @@ TypeChecker::typeCheckConditional(const std::shared_ptr<AST::Conditional> &condi
     else
         throw std::runtime_error("Invalid operands for conditional");
 
-    auto convertedThen = convertTo(typedThen, resultType);
-    auto convertedElse = convertTo(typedElse, resultType);
+    auto convertedThen = convertTo(typedThen, resultType, _arena);
+    auto convertedElse = convertTo(typedElse, resultType, _arena);
 
-    auto typedConditional = std::make_shared<AST::Conditional>(typedCondition, convertedThen, convertedElse);
+    auto typedConditional = _arena.alloc<AST::Conditional>(typedCondition, convertedThen, convertedElse);
     typedConditional->setDataType(std::make_optional(resultType));
     return typedConditional;
 }
 
-std::shared_ptr<AST::FunctionCall>
-TypeChecker::typeCheckFunctionCall(const std::shared_ptr<AST::FunctionCall> &funCall)
+AST::FunctionCall *
+TypeChecker::typeCheckFunctionCall(AST::FunctionCall *funCall)
 {
     auto sType = _symbolTable.get(funCall->getName()).type;
 
@@ -1464,16 +1464,16 @@ TypeChecker::typeCheckFunctionCall(const std::shared_ptr<AST::FunctionCall> &fun
         if (fType.paramTypes.size() != funCall->getArgs().size())
             throw std::runtime_error("Function called with wrong number of arguments: " + funCall->getName());
 
-        auto convertedArgs = std::vector<std::shared_ptr<AST::Expression>>();
+        auto convertedArgs = std::vector<AST::Expression *>();
         for (size_t i{0}; i < fType.paramTypes.size(); i++)
         {
             auto paramType = fType.paramTypes[i];
             auto arg = funCall->getArgs()[i];
-            auto newArg = convertByAssignment(typeCheckAndConvert(arg), *paramType);
+            auto newArg = convertByAssignment(typeCheckAndConvert(arg), *paramType, _arena);
             convertedArgs.push_back(newArg);
         }
 
-        auto typedCall = std::make_shared<AST::FunctionCall>(funCall->getName(), convertedArgs);
+        auto typedCall = _arena.alloc<AST::FunctionCall>(funCall->getName(), convertedArgs);
         typedCall->setDataType(std::make_optional(*fType.retType));
         return typedCall;
     }
@@ -1481,30 +1481,30 @@ TypeChecker::typeCheckFunctionCall(const std::shared_ptr<AST::FunctionCall> &fun
     throw std::runtime_error("Tried to use variable as function name");
 }
 
-std::shared_ptr<AST::Expression>
-TypeChecker::typeCheckExp(const std::shared_ptr<AST::Expression> &exp)
+AST::Expression *
+TypeChecker::typeCheckExp(AST::Expression *exp)
 {
     switch (exp->getType())
     {
     case AST::NodeType::Var:
     {
-        return typeCheckVar(std::dynamic_pointer_cast<AST::Var>(exp));
+        return typeCheckVar(static_cast<AST::Var *>(exp));
     }
     case AST::NodeType::Constant:
     {
-        return typeCheckConstant(std::dynamic_pointer_cast<AST::Constant>(exp));
+        return typeCheckConstant(static_cast<AST::Constant *>(exp));
     }
     case AST::NodeType::String:
     {
-        return typeCheckString(std::dynamic_pointer_cast<AST::String>(exp));
+        return typeCheckString(static_cast<AST::String *>(exp));
     }
     case AST::NodeType::Cast:
     {
-        return typeCheckCast(std::dynamic_pointer_cast<AST::Cast>(exp));
+        return typeCheckCast(static_cast<AST::Cast *>(exp));
     }
     case AST::NodeType::Unary:
     {
-        auto unary = std::dynamic_pointer_cast<AST::Unary>(exp);
+        auto unary = static_cast<AST::Unary *>(exp);
         switch (unary->getOp())
         {
         case AST::UnaryOp::Not:
@@ -1519,7 +1519,7 @@ TypeChecker::typeCheckExp(const std::shared_ptr<AST::Expression> &exp)
     }
     case AST::NodeType::Binary:
     {
-        auto binary = std::dynamic_pointer_cast<AST::Binary>(exp);
+        auto binary = static_cast<AST::Binary *>(exp);
         switch (binary->getOp())
         {
         case AST::BinaryOp::And:
@@ -1554,55 +1554,55 @@ TypeChecker::typeCheckExp(const std::shared_ptr<AST::Expression> &exp)
     }
     case AST::NodeType::Assignment:
     {
-        return typeCheckAssignment(std::dynamic_pointer_cast<AST::Assignment>(exp));
+        return typeCheckAssignment(static_cast<AST::Assignment *>(exp));
     }
     case AST::NodeType::CompoundAssignment:
     {
-        return typeCheckCompoundAssignment(std::dynamic_pointer_cast<AST::CompoundAssignment>(exp));
+        return typeCheckCompoundAssignment(static_cast<AST::CompoundAssignment *>(exp));
     }
     case AST::NodeType::PostfixDecr:
     {
-        return typeCheckPostfixDecr(std::dynamic_pointer_cast<AST::PostfixDecr>(exp));
+        return typeCheckPostfixDecr(static_cast<AST::PostfixDecr *>(exp));
     }
     case AST::NodeType::PostfixIncr:
     {
-        return typeCheckPostfixIncr(std::dynamic_pointer_cast<AST::PostfixIncr>(exp));
+        return typeCheckPostfixIncr(static_cast<AST::PostfixIncr *>(exp));
     }
     case AST::NodeType::Conditional:
     {
-        return typeCheckConditional(std::dynamic_pointer_cast<AST::Conditional>(exp));
+        return typeCheckConditional(static_cast<AST::Conditional *>(exp));
     }
     case AST::NodeType::FunctionCall:
     {
-        return typeCheckFunctionCall(std::dynamic_pointer_cast<AST::FunctionCall>(exp));
+        return typeCheckFunctionCall(static_cast<AST::FunctionCall *>(exp));
     }
     case AST::NodeType::Dereference:
     {
-        return typeCheckDereference(std::dynamic_pointer_cast<AST::Dereference>(exp));
+        return typeCheckDereference(static_cast<AST::Dereference *>(exp));
     }
     case AST::NodeType::AddrOf:
     {
-        return typeCheckAddrOf(std::dynamic_pointer_cast<AST::AddrOf>(exp));
+        return typeCheckAddrOf(static_cast<AST::AddrOf *>(exp));
     }
     case AST::NodeType::Subscript:
     {
-        return typeCheckSubscript(std::dynamic_pointer_cast<AST::Subscript>(exp));
+        return typeCheckSubscript(static_cast<AST::Subscript *>(exp));
     }
     case AST::NodeType::SizeOfT:
     {
-        return typeCheckSizeOfT(std::dynamic_pointer_cast<AST::SizeOfT>(exp));
+        return typeCheckSizeOfT(static_cast<AST::SizeOfT *>(exp));
     }
     case AST::NodeType::SizeOf:
     {
-        return typeCheckSizeOf(std::dynamic_pointer_cast<AST::SizeOf>(exp));
+        return typeCheckSizeOf(static_cast<AST::SizeOf *>(exp));
     }
     case AST::NodeType::Dot:
     {
-        return typeCheckDotOperator(std::dynamic_pointer_cast<AST::Dot>(exp));
+        return typeCheckDotOperator(static_cast<AST::Dot *>(exp));
     }
     case AST::NodeType::Arrow:
     {
-        return typeCheckArrowOperator(std::dynamic_pointer_cast<AST::Arrow>(exp));
+        return typeCheckArrowOperator(static_cast<AST::Arrow *>(exp));
     }
     default:
         throw std::runtime_error("Internal Error: Unknown type of expression!");
@@ -1615,14 +1615,14 @@ TypeChecker::typeCheckBlock(const AST::Block &blk, const Types::DataType &retTyp
     AST::Block newBlock;
     newBlock.reserve(blk.size());
 
-    for (const auto &blkItm : blk)
+    for (const auto blkItm : blk)
         newBlock.push_back(typeCheckBlockItem(blkItm, retType));
 
     return newBlock;
 }
 
-std::shared_ptr<AST::BlockItem>
-TypeChecker::typeCheckBlockItem(const std::shared_ptr<AST::BlockItem> &blkItem, const Types::DataType &retType)
+AST::BlockItem *
+TypeChecker::typeCheckBlockItem(AST::BlockItem *blkItem, const Types::DataType &retType)
 {
     switch (blkItem->getType())
     {
@@ -1630,25 +1630,25 @@ TypeChecker::typeCheckBlockItem(const std::shared_ptr<AST::BlockItem> &blkItem, 
     case AST::NodeType::FunctionDeclaration:
     case AST::NodeType::TypeDeclaration:
     {
-        return typeCheckLocalDecl(std::dynamic_pointer_cast<AST::Declaration>(blkItem));
+        return typeCheckLocalDecl(static_cast<AST::Declaration *>(blkItem));
     }
     default:
     {
-        return typeCheckStatement(std::dynamic_pointer_cast<AST::Statement>(blkItem), retType);
+        return typeCheckStatement(static_cast<AST::Statement *>(blkItem), retType);
     }
     }
 }
 
-std::shared_ptr<AST::Statement>
-TypeChecker::typeCheckStatement(const std::shared_ptr<AST::Statement> &stmt, const Types::DataType &retType)
+AST::Statement *
+TypeChecker::typeCheckStatement(AST::Statement *stmt, const Types::DataType &retType)
 {
     switch (stmt->getType())
     {
     case AST::NodeType::Return:
     {
-        auto returnStmt = std::dynamic_pointer_cast<AST::Return>(stmt);
+        auto returnStmt = static_cast<AST::Return *>(stmt);
 
-        if (returnStmt->getOptValue().has_value())
+        if (returnStmt->getValue() != nullptr)
         {
             if (Types::isVoidType(retType))
             {
@@ -1656,15 +1656,15 @@ TypeChecker::typeCheckStatement(const std::shared_ptr<AST::Statement> &stmt, con
             }
             else
             {
-                auto typedExp = convertByAssignment(typeCheckAndConvert(returnStmt->getOptValue().value()), retType);
-                return std::make_shared<AST::Return>(typedExp);
+                auto typedExp = convertByAssignment(typeCheckAndConvert(returnStmt->getValue()), retType, _arena);
+                return _arena.alloc<AST::Return>(typedExp);
             }
         }
         else
         {
             if (Types::isVoidType(retType))
             {
-                return std::make_shared<AST::Return>();
+                return _arena.alloc<AST::Return>();
             }
             else
             {
@@ -1674,32 +1674,32 @@ TypeChecker::typeCheckStatement(const std::shared_ptr<AST::Statement> &stmt, con
     }
     case AST::NodeType::ExpressionStmt:
     {
-        auto newExp = typeCheckAndConvert(std::dynamic_pointer_cast<AST::ExpressionStmt>(stmt)->getExp());
-        return std::make_shared<AST::ExpressionStmt>(newExp);
+        auto newExp = typeCheckAndConvert(static_cast<AST::ExpressionStmt *>(stmt)->getExp());
+        return _arena.alloc<AST::ExpressionStmt>(newExp);
     }
     case AST::NodeType::If:
     {
-        auto ifStmt = std::dynamic_pointer_cast<AST::If>(stmt);
+        auto ifStmt = static_cast<AST::If *>(stmt);
         auto newCond = typeCheckScalar(ifStmt->getCondition());
         auto newThenCls = typeCheckStatement(ifStmt->getThenClause(), retType);
-        auto newOptElseCls = std::optional<std::shared_ptr<AST::Statement>>{std::nullopt};
-        if (ifStmt->getOptElseClause().has_value())
+        AST::Statement *newOptElseCls = nullptr;
+        if (ifStmt->getElseClause() != nullptr)
         {
-            newOptElseCls = typeCheckStatement(ifStmt->getOptElseClause().value(), retType);
+            newOptElseCls = typeCheckStatement(ifStmt->getElseClause(), retType);
         }
 
-        return std::make_shared<AST::If>(newCond, newThenCls, newOptElseCls);
+        return _arena.alloc<AST::If>(newCond, newThenCls, newOptElseCls);
     }
     case AST::NodeType::LabeledStatement:
     {
-        auto labeledStmt = std::dynamic_pointer_cast<AST::LabeledStatement>(stmt);
+        auto labeledStmt = static_cast<AST::LabeledStatement *>(stmt);
         auto newStmt = typeCheckStatement(labeledStmt->getStatement(), retType);
 
-        return std::make_shared<AST::LabeledStatement>(labeledStmt->getLabel(), newStmt);
+        return _arena.alloc<AST::LabeledStatement>(labeledStmt->getLabel(), newStmt);
     }
     case AST::NodeType::Case:
     {
-        auto caseStmt = std::dynamic_pointer_cast<AST::Case>(stmt);
+        auto caseStmt = static_cast<AST::Case *>(stmt);
 
         // Note: e must be converted to type of controlling expression in enclosing switch;
         // We do that during CollectSwitchCases pass
@@ -1709,28 +1709,28 @@ TypeChecker::typeCheckStatement(const std::shared_ptr<AST::Statement> &stmt, con
         if (Types::isDoubleType(*typedExp->getDataType()))
             throw std::runtime_error("Case expression cannot be double");
 
-        return std::make_shared<AST::Case>(typedExp, newBody, caseStmt->getId());
+        return _arena.alloc<AST::Case>(typedExp, newBody, caseStmt->getId());
     }
     case AST::NodeType::Default:
     {
-        auto defaultStmt = std::dynamic_pointer_cast<AST::Default>(stmt);
+        auto defaultStmt = static_cast<AST::Default *>(stmt);
         auto typedBody = typeCheckStatement(defaultStmt->getBody(), retType);
 
-        return std::make_shared<AST::Default>(typedBody, defaultStmt->getId());
+        return _arena.alloc<AST::Default>(typedBody, defaultStmt->getId());
     }
     case AST::NodeType::Switch:
     {
-        auto switchStmt = std::dynamic_pointer_cast<AST::Switch>(stmt);
+        auto switchStmt = static_cast<AST::Switch *>(stmt);
         auto typedControl = typeCheckAndConvert(switchStmt->getControl());
 
         if (!Types::isInteger(typedControl->getDataType().value()))
             throw std::runtime_error("Controlling expression in switch must have integer type");
 
         // Perform integer promotions on controlling expression
-        typedControl = Types::isCharacter(typedControl->getDataType().value()) ? convertTo(typedControl, Types::makeIntType()) : typedControl;
+        typedControl = Types::isCharacter(typedControl->getDataType().value()) ? convertTo(typedControl, Types::makeIntType(), _arena) : typedControl;
         auto typedBody = typeCheckStatement(switchStmt->getBody(), retType);
 
-        return std::make_shared<AST::Switch>(
+        return _arena.alloc<AST::Switch>(
             typedControl,
             typedBody,
             switchStmt->getOptCases(),
@@ -1738,59 +1738,59 @@ TypeChecker::typeCheckStatement(const std::shared_ptr<AST::Statement> &stmt, con
     }
     case AST::NodeType::Compound:
     {
-        auto newBlock = typeCheckBlock(std::dynamic_pointer_cast<AST::Compound>(stmt)->getBlock(), retType);
+        auto newBlock = typeCheckBlock(static_cast<AST::Compound *>(stmt)->getBlock(), retType);
 
-        return std::make_shared<AST::Compound>(newBlock);
+        return _arena.alloc<AST::Compound>(newBlock);
     }
     case AST::NodeType::While:
     {
-        auto whileStmt = std::dynamic_pointer_cast<AST::While>(stmt);
+        auto whileStmt = static_cast<AST::While *>(stmt);
         auto newCond = typeCheckScalar(whileStmt->getCondition());
         auto newBody = typeCheckStatement(whileStmt->getBody(), retType);
 
-        return std::make_shared<AST::While>(newCond, newBody, whileStmt->getId());
+        return _arena.alloc<AST::While>(newCond, newBody, whileStmt->getId());
     }
     case AST::NodeType::DoWhile:
     {
-        auto doWhileStmt = std::dynamic_pointer_cast<AST::DoWhile>(stmt);
+        auto doWhileStmt = static_cast<AST::DoWhile *>(stmt);
         auto newBody = typeCheckStatement(doWhileStmt->getBody(), retType);
         auto newCond = typeCheckScalar(doWhileStmt->getCondition());
 
-        return std::make_shared<AST::DoWhile>(newBody, newCond, doWhileStmt->getId());
+        return _arena.alloc<AST::DoWhile>(newBody, newCond, doWhileStmt->getId());
     }
     case AST::NodeType::For:
     {
-        auto forStmt = std::dynamic_pointer_cast<AST::For>(stmt);
+        auto forStmt = static_cast<AST::For *>(stmt);
 
-        std::shared_ptr<AST::ForInit> newInit = std::make_shared<AST::InitExp>(std::nullopt);
-        if (auto initDecl = std::dynamic_pointer_cast<AST::InitDecl>(forStmt->getInit()))
+        AST::ForInit *newInit = _arena.alloc<AST::InitExp>(nullptr);
+        if (auto initDecl = dynamic_cast<AST::InitDecl *>(forStmt->getInit()))
         {
             if (initDecl->getDecl()->getOptStorageClass().has_value())
                 throw std::runtime_error("Storage class not permitted on declaration in for loop headers");
             else
-                newInit = std::make_shared<AST::InitDecl>(typeCheckLocalVarDecl(initDecl->getDecl()));
+                newInit = _arena.alloc<AST::InitDecl>(typeCheckLocalVarDecl(initDecl->getDecl()));
         }
-        else if (auto initExp = std::dynamic_pointer_cast<AST::InitExp>(forStmt->getInit()))
+        else if (auto initExp = dynamic_cast<AST::InitExp *>(forStmt->getInit()))
         {
-            if (initExp->getOptExp().has_value())
-                newInit = std::make_shared<AST::InitExp>(typeCheckAndConvert(initExp->getOptExp().value()));
-        }
-
-        auto newCond = std::optional<std::shared_ptr<AST::Expression>>{std::nullopt};
-        if (forStmt->getOptCondition().has_value())
-        {
-            newCond = std::make_optional(typeCheckScalar(forStmt->getOptCondition().value()));
+            if (initExp->getExp() != nullptr)
+                newInit = _arena.alloc<AST::InitExp>(typeCheckAndConvert(initExp->getExp()));
         }
 
-        auto newPost = std::optional<std::shared_ptr<AST::Expression>>{std::nullopt};
-        if (forStmt->getOptPost().has_value())
+        AST::Expression *newCond = nullptr;
+        if (forStmt->getCondition() != nullptr)
         {
-            newPost = std::make_optional(typeCheckAndConvert(forStmt->getOptPost().value()));
+            newCond = typeCheckScalar(forStmt->getCondition());
+        }
+
+        AST::Expression *newPost = nullptr;
+        if (forStmt->getPost() != nullptr)
+        {
+            newPost = typeCheckAndConvert(forStmt->getPost());
         }
 
         auto newBody = typeCheckStatement(forStmt->getBody(), retType);
 
-        return std::make_shared<AST::For>(
+        return _arena.alloc<AST::For>(
             newInit,
             newCond,
             newPost,
@@ -1807,8 +1807,8 @@ TypeChecker::typeCheckStatement(const std::shared_ptr<AST::Statement> &stmt, con
     }
 }
 
-std::shared_ptr<AST::TypeDeclaration>
-TypeChecker::typeCheckTypeDecl(const std::shared_ptr<AST::TypeDeclaration> &typeDecl)
+AST::TypeDeclaration *
+TypeChecker::typeCheckTypeDecl(AST::TypeDeclaration *typeDecl)
 {
     // first validate the definition
     validateTypeDefinition(typeDecl);
@@ -1817,11 +1817,11 @@ TypeChecker::typeCheckTypeDecl(const std::shared_ptr<AST::TypeDeclaration> &type
     auto members = typeDecl->getMembers();
 
     /*
-        Next, the build type table entry. We can skip this if we've already
-        defined this type (including its contents). But if it's not already in
-        the type table, we'll add it now, even if this is just a declaration
-        (rather than a definition), so we can distinguish conflicting struct/union
-        declarations
+    Next, the build type table entry. We can skip this if we've already
+    defined this type (including its contents). But if it's not already in
+    the type table, we'll add it now, even if this is just a declaration
+    (rather than a definition), so we can distinguish conflicting struct/union
+    declarations
     */
 
     auto t = structOrUnion == AST::Which::Struct
@@ -1843,11 +1843,11 @@ TypeChecker::typeCheckTypeDecl(const std::shared_ptr<AST::TypeDeclaration> &type
     }
 
     // actual conversion to new AST node is trivial
-    return std::make_shared<AST::TypeDeclaration>(structOrUnion, tag, members);
+    return _arena.alloc<AST::TypeDeclaration>(structOrUnion, tag, members);
 }
 
-std::shared_ptr<AST::VariableDeclaration>
-TypeChecker::typeCheckLocalVarDecl(const std::shared_ptr<AST::VariableDeclaration> &varDecl)
+AST::VariableDeclaration *
+TypeChecker::typeCheckLocalVarDecl(AST::VariableDeclaration *varDecl)
 {
     if (Types::isVoidType(varDecl->getVarType()))
         throw std::runtime_error("No void declarations");
@@ -1866,7 +1866,7 @@ TypeChecker::typeCheckLocalVarDecl(const std::shared_ptr<AST::VariableDeclaratio
         {
         case AST::StorageClass::Extern:
         {
-            if (varDecl->getOptInit().has_value())
+            if (varDecl->getInit() != nullptr)
                 throw std::runtime_error("Initializer on local extern declaration");
             else
             {
@@ -1882,21 +1882,21 @@ TypeChecker::typeCheckLocalVarDecl(const std::shared_ptr<AST::VariableDeclaratio
                 else
                     _symbolTable.addStaticVar(varDecl->getName(), varDecl->getVarType(), Symbols::makeNoInitializer(), true);
             }
-            return std::make_shared<AST::VariableDeclaration>(varDecl->getName(), std::nullopt, varDecl->getVarType(), varDecl->getOptStorageClass());
+            return _arena.alloc<AST::VariableDeclaration>(varDecl->getName(), nullptr, varDecl->getVarType(), varDecl->getOptStorageClass());
         }
         case AST::StorageClass::Static:
         {
             auto zeroInit = Symbols::Initial(Initializers::zero(varDecl->getVarType(), _typeTable));
 
             Symbols::InitialValue staticInit =
-                varDecl->getOptInit().has_value()
-                    ? toStaticInit(varDecl->getVarType(), varDecl->getOptInit().value())
+                varDecl->getInit() != nullptr
+                    ? toStaticInit(varDecl->getVarType(), varDecl->getInit())
                     : zeroInit;
 
             _symbolTable.addStaticVar(varDecl->getName(), varDecl->getVarType(), staticInit, false);
 
             // Note, we won't actually use init in subsequen passes, so we can drop it
-            return std::make_shared<AST::VariableDeclaration>(varDecl->getName(), std::nullopt, varDecl->getVarType(), varDecl->getOptStorageClass());
+            return _arena.alloc<AST::VariableDeclaration>(varDecl->getName(), nullptr, varDecl->getVarType(), varDecl->getOptStorageClass());
         }
         default:
             throw std::runtime_error("Internal error: Unknown storage class");
@@ -1905,31 +1905,31 @@ TypeChecker::typeCheckLocalVarDecl(const std::shared_ptr<AST::VariableDeclaratio
     else
     {
         _symbolTable.addAutomaticVar(varDecl->getName(), varDecl->getVarType());
-        if (varDecl->getOptInit().has_value())
+        if (varDecl->getInit() != nullptr)
         {
-            auto newInit = typeCheckInit(varDecl->getVarType(), varDecl->getOptInit().value());
-            return std::make_shared<AST::VariableDeclaration>(varDecl->getName(), newInit, varDecl->getVarType(), std::nullopt);
+            auto newInit = typeCheckInit(varDecl->getVarType(), varDecl->getInit());
+            return _arena.alloc<AST::VariableDeclaration>(varDecl->getName(), newInit, varDecl->getVarType(), std::nullopt);
         }
 
         return varDecl;
     }
 }
 
-std::shared_ptr<AST::Declaration>
-TypeChecker::typeCheckLocalDecl(const std::shared_ptr<AST::Declaration> &decl)
+AST::Declaration *
+TypeChecker::typeCheckLocalDecl(AST::Declaration *decl)
 {
-    if (auto varDecl = std::dynamic_pointer_cast<AST::VariableDeclaration>(decl))
+    if (auto varDecl = dynamic_cast<AST::VariableDeclaration *>(decl))
         return typeCheckLocalVarDecl(varDecl);
-    else if (auto funDecl = std::dynamic_pointer_cast<AST::FunctionDeclaration>(decl))
+    else if (auto funDecl = dynamic_cast<AST::FunctionDeclaration *>(decl))
         return typeCheckFunDecl(funDecl);
-    else if (auto typeDecl = std::dynamic_pointer_cast<AST::TypeDeclaration>(decl))
+    else if (auto typeDecl = dynamic_cast<AST::TypeDeclaration *>(decl))
         return typeCheckTypeDecl(typeDecl);
     else
         throw std::runtime_error("Internal Error: Unknown type of declaration!");
 }
 
-std::shared_ptr<AST::VariableDeclaration>
-TypeChecker::typeCheckFileScopeVarDecl(const std::shared_ptr<AST::VariableDeclaration> &varDecl)
+AST::VariableDeclaration *
+TypeChecker::typeCheckFileScopeVarDecl(AST::VariableDeclaration *varDecl)
 {
     if (Types::isVoidType(varDecl->getVarType()))
         throw std::runtime_error("void variables not allowed");
@@ -1942,8 +1942,8 @@ TypeChecker::typeCheckFileScopeVarDecl(const std::shared_ptr<AST::VariableDeclar
             : Symbols::makeTentative();
 
     Symbols::InitialValue staticInit =
-        varDecl->getOptInit().has_value()
-            ? toStaticInit(varDecl->getVarType(), varDecl->getOptInit().value())
+        varDecl->getInit() != nullptr
+            ? toStaticInit(varDecl->getVarType(), varDecl->getInit())
             : defaultInit;
 
     if (!(Types::isComplete(varDecl->getVarType(), _typeTable) || Symbols::isNoInitializer(staticInit)))
@@ -1984,11 +1984,11 @@ TypeChecker::typeCheckFileScopeVarDecl(const std::shared_ptr<AST::VariableDeclar
     _symbolTable.addStaticVar(varDecl->getName(), varDecl->getVarType(), staticInit, currGlobal);
 
     // it's ok to drop the initializer as it's never used after this pass
-    return std::make_shared<AST::VariableDeclaration>(varDecl->getName(), std::nullopt, varDecl->getVarType(), varDecl->getOptStorageClass());
+    return _arena.alloc<AST::VariableDeclaration>(varDecl->getName(), nullptr, varDecl->getVarType(), varDecl->getOptStorageClass());
 }
 
-std::shared_ptr<AST::FunctionDeclaration>
-TypeChecker::typeCheckFunDecl(const std::shared_ptr<AST::FunctionDeclaration> &funDecl)
+AST::FunctionDeclaration *
+TypeChecker::typeCheckFunDecl(AST::FunctionDeclaration *funDecl)
 {
     validateType(std::make_shared<Types::DataType>(funDecl->getFunType()));
 
@@ -2021,11 +2021,11 @@ TypeChecker::typeCheckFunDecl(const std::shared_ptr<AST::FunctionDeclaration> &f
         throw std::runtime_error("Internal error: function has non function type");
     }
 
-    bool hasBody = funDecl->getOptBody().has_value();
+    bool hasBody = funDecl->getBody() != nullptr;
 
     if (hasBody && !(
                        (Types::isVoidType(*_returnType) || Types::isComplete(*_returnType, _typeTable)) &&
-                       [&]()
+                       [&]
                        {
                            for (const auto &paramType : _paramTypes)
                            {
@@ -2075,40 +2075,40 @@ TypeChecker::typeCheckFunDecl(const std::shared_ptr<AST::FunctionDeclaration> &f
             _symbolTable.addAutomaticVar(param, *type);
         }
 
-        auto newBlock = typeCheckBlock(funDecl->getOptBody().value(), *_returnType);
-        return std::make_shared<AST::FunctionDeclaration>(funDecl->getName(), funDecl->getParams(), newBlock, funDecl->getFunType(), funDecl->getOptStorageClass());
+        AST::Block *newBlock = _arena.alloc<AST::Block>(typeCheckBlock(*funDecl->getBody(), *_returnType));
+        return _arena.alloc<AST::FunctionDeclaration>(funDecl->getName(), funDecl->getParams(), newBlock, funDecl->getFunType(), funDecl->getOptStorageClass());
     }
 
-    return std::make_shared<AST::FunctionDeclaration>(funDecl->getName(), funDecl->getParams(), std::nullopt, funDecl->getFunType(), funDecl->getOptStorageClass());
+    return _arena.alloc<AST::FunctionDeclaration>(funDecl->getName(), funDecl->getParams(), nullptr, funDecl->getFunType(), funDecl->getOptStorageClass());
 }
 
-std::shared_ptr<AST::Declaration>
-TypeChecker::typeCheckGlobalDecl(const std::shared_ptr<AST::Declaration> &decl)
+AST::Declaration *
+TypeChecker::typeCheckGlobalDecl(AST::Declaration *decl)
 {
-    if (auto funDecl = std::dynamic_pointer_cast<AST::FunctionDeclaration>(decl))
+    if (auto funDecl = dynamic_cast<AST::FunctionDeclaration *>(decl))
         return typeCheckFunDecl(funDecl);
-    else if (auto varDecl = std::dynamic_pointer_cast<AST::VariableDeclaration>(decl))
+    else if (auto varDecl = dynamic_cast<AST::VariableDeclaration *>(decl))
         return typeCheckFileScopeVarDecl(varDecl);
-    else if (auto typeDecl = std::dynamic_pointer_cast<AST::TypeDeclaration>(decl))
+    else if (auto typeDecl = dynamic_cast<AST::TypeDeclaration *>(decl))
         return typeCheckTypeDecl(typeDecl);
     else
         throw std::runtime_error("Internal Error: Unknown type of declaration!");
 }
 
-std::shared_ptr<AST::Program>
-TypeChecker::typeCheck(const std::shared_ptr<AST::Program> &prog)
+AST::Program *
+TypeChecker::typeCheck(AST::Program *prog)
 {
-    std::vector<std::shared_ptr<AST::Declaration>> checkedDecls;
+    std::vector<AST::Declaration *> checkedDecls;
     checkedDecls.reserve(prog->getDeclarations().size());
 
-    for (const auto &decl : prog->getDeclarations())
+    for (const auto decl : prog->getDeclarations())
     {
         auto newDecl = typeCheckGlobalDecl(decl);
         checkedDecls.push_back(newDecl);
     }
 
-    return std::make_shared<AST::Program>(checkedDecls);
+    return _arena.alloc<AST::Program>(checkedDecls);
 }
 
-TypeChecker::TypeChecker(Symbols::SymbolTable &symbolTable, TypeTableNS::TypeTable &typeTable)
-    : _symbolTable(symbolTable), _typeTable(typeTable) {}
+TypeChecker::TypeChecker(Symbols::SymbolTable &symbolTable, TypeTableNS::TypeTable &typeTable, ArenaAllocator &arena)
+    : _symbolTable(symbolTable), _typeTable(typeTable), _arena(arena) {}

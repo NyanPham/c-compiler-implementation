@@ -1,11 +1,11 @@
 #include <optional>
-#include <memory>
 #include <string>
 #include <map>
+#include <stdexcept>
 
-#include "AST.h"
+#include "../AST.h"
 #include "IdentifierResolution.h"
-#include "UniqueIds.h"
+#include "../UniqueIds.h"
 
 IdMap IdentifierResolution::copyIdentifierMap(const IdMap &idMap)
 {
@@ -95,21 +95,21 @@ Types::DataType IdentifierResolution::resolveType(const Types::DataType &type, T
     }
 }
 
-std::shared_ptr<AST::Initializer> IdentifierResolution::resolveInitializer(const std::shared_ptr<AST::Initializer> &init, IdMap &idMap, TagMap &tagMap)
+AST::Initializer *IdentifierResolution::resolveInitializer(AST::Initializer *init, IdMap &idMap, TagMap &tagMap)
 {
-    if (auto singleInit = std::dynamic_pointer_cast<AST::SingleInit>(init))
+    if (auto singleInit = dynamic_cast<AST::SingleInit *>(init))
     {
-        return std::make_shared<AST::SingleInit>(resolveExp(singleInit->getExp(), idMap, tagMap));
+        return _arena.alloc<AST::SingleInit>(resolveExp(singleInit->getExp(), idMap, tagMap));
     }
-    else if (auto compoundInit = std::dynamic_pointer_cast<AST::CompoundInit>(init))
+    else if (auto compoundInit = dynamic_cast<AST::CompoundInit *>(init))
     {
-        std::vector<std::shared_ptr<AST::Initializer>> resolvedInits;
+        std::vector<AST::Initializer *> resolvedInits;
         resolvedInits.reserve(compoundInit->getInits().size());
-        for (const auto &innerInit : compoundInit->getInits())
+        for (const auto innerInit : compoundInit->getInits())
         {
             resolvedInits.push_back(resolveInitializer(innerInit, idMap, tagMap));
         }
-        return std::make_shared<AST::CompoundInit>(std::move(resolvedInits));
+        return _arena.alloc<AST::CompoundInit>(std::move(resolvedInits));
     }
     else
     {
@@ -117,81 +117,70 @@ std::shared_ptr<AST::Initializer> IdentifierResolution::resolveInitializer(const
     }
 }
 
-std::shared_ptr<AST::ForInit> IdentifierResolution::resolveForInit(const std::shared_ptr<AST::ForInit> &forInit, IdMap &idMap, TagMap &tagMap)
+AST::ForInit *IdentifierResolution::resolveForInit(AST::ForInit *forInit, IdMap &idMap, TagMap &tagMap)
 {
     switch (forInit->getType())
     {
     case AST::NodeType::InitDecl:
     {
-        auto initDecl = std::dynamic_pointer_cast<AST::InitDecl>(forInit);
-        return std::make_shared<AST::InitDecl>(resolveLocalVarDeclaration(initDecl->getDecl(), idMap, tagMap));
+        auto initDecl = static_cast<AST::InitDecl *>(forInit);
+        return _arena.alloc<AST::InitDecl>(resolveLocalVarDeclaration(initDecl->getDecl(), idMap, tagMap));
     }
     case AST::NodeType::InitExp:
     {
-        auto initExp = std::dynamic_pointer_cast<AST::InitExp>(forInit);
-        return std::make_shared<AST::InitExp>(resolveOptionalExp(initExp->getOptExp(), idMap, tagMap));
+        auto initExp = static_cast<AST::InitExp *>(forInit);
+        AST::Expression *resolvedExp = initExp->getExp() != nullptr ? resolveExp(initExp->getExp(), idMap, tagMap) : nullptr;
+        return _arena.alloc<AST::InitExp>(resolvedExp);
     }
     default:
         throw std::runtime_error("Internal Error: Unknown ForInit type!");
     }
 }
 
-std::optional<std::shared_ptr<AST::Expression>> IdentifierResolution::resolveOptionalExp(const std::optional<std::shared_ptr<AST::Expression>> &optExp, IdMap &idMap, TagMap &tagMap)
-{
-    if (optExp.has_value())
-    {
-        return std::make_optional(resolveExp(optExp.value(), idMap, tagMap));
-    }
-    else
-    {
-        return std::nullopt;
-    }
-}
-
-std::shared_ptr<AST::Expression>
-IdentifierResolution::resolveExp(const std::shared_ptr<AST::Expression> &exp, IdMap &idMap, TagMap &tagMap)
+AST::Expression *IdentifierResolution::resolveExp(AST::Expression *exp, IdMap &idMap, TagMap &tagMap)
 {
     switch (exp->getType())
     {
     case AST::NodeType::Assignment:
     {
-        auto assignment = std::dynamic_pointer_cast<AST::Assignment>(exp);
-        return std::make_shared<AST::Assignment>(
+        auto assignment = static_cast<AST::Assignment *>(exp);
+        return _arena.alloc<AST::Assignment>(
             resolveExp(assignment->getLeftExp(), idMap, tagMap),
             resolveExp(assignment->getRightExp(), idMap, tagMap),
             assignment->getDataType());
     }
     case AST::NodeType::CompoundAssignment:
     {
-        auto compoundAssignment = std::dynamic_pointer_cast<AST::CompoundAssignment>(exp);
-        return std::make_shared<AST::CompoundAssignment>(
+        auto compoundAssignment = static_cast<AST::CompoundAssignment *>(exp);
+        return _arena.alloc<AST::CompoundAssignment>(
             compoundAssignment->getOp(),
             resolveExp(compoundAssignment->getLeftExp(), idMap, tagMap),
             resolveExp(compoundAssignment->getRightExp(), idMap, tagMap),
+            compoundAssignment->getResultType(),
             compoundAssignment->getDataType());
     }
     case AST::NodeType::PostfixIncr:
     {
-        auto postfixIncr = std::dynamic_pointer_cast<AST::PostfixIncr>(exp);
-        return std::make_shared<AST::PostfixIncr>(
+        auto postfixIncr = static_cast<AST::PostfixIncr *>(exp);
+        return _arena.alloc<AST::PostfixIncr>(
             resolveExp(postfixIncr->getExp(), idMap, tagMap),
             postfixIncr->getDataType());
     }
     case AST::NodeType::PostfixDecr:
     {
-        auto postfixDecr = std::dynamic_pointer_cast<AST::PostfixDecr>(exp);
-        return std::make_shared<AST::PostfixDecr>(
+        auto postfixDecr = static_cast<AST::PostfixDecr *>(exp);
+        return _arena.alloc<AST::PostfixDecr>(
             resolveExp(postfixDecr->getExp(), idMap, tagMap),
             postfixDecr->getDataType());
     }
     case AST::NodeType::Var:
     {
-        auto var = std::dynamic_pointer_cast<AST::Var>(exp);
+        auto var = static_cast<AST::Var *>(exp);
 
         auto it = idMap.find(var->getName());
         if (it != idMap.end())
         {
-            return std::make_shared<AST::Var>(
+            return _arena.alloc<AST::Var>(
                 it->second.uniqueName,
                 var->getDataType());
         }
@@ -202,26 +191,26 @@ IdentifierResolution::resolveExp(const std::shared_ptr<AST::Expression> &exp, Id
     }
     case AST::NodeType::Cast:
     {
-        auto cast = std::dynamic_pointer_cast<AST::Cast>(exp);
+        auto cast = static_cast<AST::Cast *>(exp);
 
         auto resolvedType = resolveType(cast->getTargetType(), tagMap);
-        return std::make_shared<AST::Cast>(
+        return _arena.alloc<AST::Cast>(
             resolvedType,
             resolveExp(cast->getExp(), idMap, tagMap),
             cast->getDataType());
     }
     case AST::NodeType::Unary:
     {
-        auto unary = std::dynamic_pointer_cast<AST::Unary>(exp);
-        return std::make_shared<AST::Unary>(
+        auto unary = static_cast<AST::Unary *>(exp);
+        return _arena.alloc<AST::Unary>(
             unary->getOp(),
             resolveExp(unary->getExp(), idMap, tagMap),
             unary->getDataType());
     }
     case AST::NodeType::Binary:
     {
-        auto binary = std::dynamic_pointer_cast<AST::Binary>(exp);
-        return std::make_shared<AST::Binary>(
+        auto binary = static_cast<AST::Binary *>(exp);
+        return _arena.alloc<AST::Binary>(
             binary->getOp(),
             resolveExp(binary->getExp1(), idMap, tagMap),
             resolveExp(binary->getExp2(), idMap, tagMap),
@@ -229,15 +218,15 @@ IdentifierResolution::resolveExp(const std::shared_ptr<AST::Expression> &exp, Id
     }
     case AST::NodeType::SizeOf:
     {
-        auto sizeOf = std::dynamic_pointer_cast<AST::SizeOf>(exp);
-        return std::make_shared<AST::SizeOf>(
+        auto sizeOf = static_cast<AST::SizeOf *>(exp);
+        return _arena.alloc<AST::SizeOf>(
             resolveExp(sizeOf->getInnerExp(), idMap, tagMap),
             sizeOf->getDataType());
     }
     case AST::NodeType::SizeOfT:
     {
-        auto sizeOfT = std::dynamic_pointer_cast<AST::SizeOfT>(exp);
-        return std::make_shared<AST::SizeOfT>(
+        auto sizeOfT = static_cast<AST::SizeOfT *>(exp);
+        return _arena.alloc<AST::SizeOfT>(
             std::make_shared<Types::DataType>(resolveType(*sizeOfT->getTypeName(), tagMap)),
             sizeOfT->getDataType());
     }
@@ -248,8 +237,8 @@ IdentifierResolution::resolveExp(const std::shared_ptr<AST::Expression> &exp, Id
     }
     case AST::NodeType::Conditional:
     {
-        auto conditional = std::dynamic_pointer_cast<AST::Conditional>(exp);
-        return std::make_shared<AST::Conditional>(
+        auto conditional = static_cast<AST::Conditional *>(exp);
+        return _arena.alloc<AST::Conditional>(
             resolveExp(conditional->getCondition(), idMap, tagMap),
             resolveExp(conditional->getThen(), idMap, tagMap),
             resolveExp(conditional->getElse(), idMap, tagMap),
@@ -257,20 +246,20 @@ IdentifierResolution::resolveExp(const std::shared_ptr<AST::Expression> &exp, Id
     }
     case AST::NodeType::FunctionCall:
     {
-        auto fnCall = std::dynamic_pointer_cast<AST::FunctionCall>(exp);
+        auto fnCall = static_cast<AST::FunctionCall *>(exp);
 
         auto fnEntry = idMap.find(fnCall->getName());
         if (fnEntry != idMap.end())
         {
             auto newFnName = fnEntry->second.uniqueName;
-            std::vector<std::shared_ptr<AST::Expression>> newArgs;
+            std::vector<AST::Expression *> newArgs;
             newArgs.reserve(fnCall->getArgs().size());
-            for (const auto &arg : fnCall->getArgs())
+            for (const auto arg : fnCall->getArgs())
             {
                 newArgs.push_back(resolveExp(arg, idMap, tagMap));
             }
 
-            return std::make_shared<AST::FunctionCall>(
+            return _arena.alloc<AST::FunctionCall>(
                 newFnName,
                 newArgs,
                 fnCall->getDataType());
@@ -282,34 +271,34 @@ IdentifierResolution::resolveExp(const std::shared_ptr<AST::Expression> &exp, Id
     }
     case AST::NodeType::Dereference:
     {
-        auto dereference = std::dynamic_pointer_cast<AST::Dereference>(exp);
-        return std::make_shared<AST::Dereference>(resolveExp(dereference->getInnerExp(), idMap, tagMap), dereference->getDataType());
+        auto dereference = static_cast<AST::Dereference *>(exp);
+        return _arena.alloc<AST::Dereference>(resolveExp(dereference->getInnerExp(), idMap, tagMap), dereference->getDataType());
     }
     case AST::NodeType::AddrOf:
     {
-        auto addrOf = std::dynamic_pointer_cast<AST::AddrOf>(exp);
-        return std::make_shared<AST::AddrOf>(resolveExp(addrOf->getInnerExp(), idMap, tagMap), addrOf->getDataType());
+        auto addrOf = static_cast<AST::AddrOf *>(exp);
+        return _arena.alloc<AST::AddrOf>(resolveExp(addrOf->getInnerExp(), idMap, tagMap), addrOf->getDataType());
     }
     case AST::NodeType::Subscript:
     {
-        auto subscript = std::dynamic_pointer_cast<AST::Subscript>(exp);
-        return std::make_shared<AST::Subscript>(
+        auto subscript = static_cast<AST::Subscript *>(exp);
+        return _arena.alloc<AST::Subscript>(
             resolveExp(subscript->getExp1(), idMap, tagMap),
             resolveExp(subscript->getExp2(), idMap, tagMap),
             subscript->getDataType());
     }
     case AST::NodeType::Dot:
     {
-        auto dot = std::dynamic_pointer_cast<AST::Dot>(exp);
-        return std::make_shared<AST::Dot>(
+        auto dot = static_cast<AST::Dot *>(exp);
+        return _arena.alloc<AST::Dot>(
             resolveExp(dot->getStructOrUnion(), idMap, tagMap),
             dot->getMember(),
             dot->getDataType());
     }
     case AST::NodeType::Arrow:
     {
-        auto arrow = std::dynamic_pointer_cast<AST::Arrow>(exp);
-        return std::make_shared<AST::Arrow>(
+        auto arrow = static_cast<AST::Arrow *>(exp);
+        return _arena.alloc<AST::Arrow>(
             resolveExp(arrow->getStructOrUnion(), idMap, tagMap),
             arrow->getMember(),
             arrow->getDataType());
@@ -319,59 +308,58 @@ IdentifierResolution::resolveExp(const std::shared_ptr<AST::Expression> &exp, Id
     }
 }
 
-std::shared_ptr<AST::Statement>
-IdentifierResolution::resolveStatement(const std::shared_ptr<AST::Statement> &stmt, IdMap &idMap, TagMap &tagMap)
+AST::Statement *IdentifierResolution::resolveStatement(AST::Statement *stmt, IdMap &idMap, TagMap &tagMap)
 {
     switch (stmt->getType())
     {
     case AST::NodeType::Return:
     {
-        auto returnStmt = std::dynamic_pointer_cast<AST::Return>(stmt);
-        std::optional<std::shared_ptr<AST::Expression>> returnExp = returnStmt->getOptValue();
-        if (returnExp.has_value())
-            returnExp = std::make_optional(resolveExp(returnExp.value(), idMap, tagMap));
+        auto returnStmt = static_cast<AST::Return *>(stmt);
+        AST::Expression *returnExp = returnStmt->getValue();
+        if (returnExp != nullptr)
+            returnExp = resolveExp(returnExp, idMap, tagMap);
 
-        return std::make_shared<AST::Return>(returnExp);
+        return _arena.alloc<AST::Return>(returnExp);
     }
     case AST::NodeType::ExpressionStmt:
-        return std::make_shared<AST::ExpressionStmt>(resolveExp(std::dynamic_pointer_cast<AST::ExpressionStmt>(stmt)->getExp(), idMap, tagMap));
+        return _arena.alloc<AST::ExpressionStmt>(resolveExp(static_cast<AST::ExpressionStmt *>(stmt)->getExp(), idMap, tagMap));
     case AST::NodeType::If:
     {
-        auto ifStmt = std::dynamic_pointer_cast<AST::If>(stmt);
+        auto ifStmt = static_cast<AST::If *>(stmt);
 
-        return std::make_shared<AST::If>(
+        return _arena.alloc<AST::If>(
             resolveExp(ifStmt->getCondition(), idMap, tagMap),
             resolveStatement(ifStmt->getThenClause(), idMap, tagMap),
-            ifStmt->getOptElseClause().has_value() ? std::make_optional(resolveStatement(ifStmt->getOptElseClause().value(), idMap, tagMap)) : std::nullopt);
+            ifStmt->getElseClause() != nullptr ? resolveStatement(ifStmt->getElseClause(), idMap, tagMap) : nullptr);
     }
     case AST::NodeType::Compound:
     {
         // In a new compound block, create new variable & structure maps to enforce scope.
         auto newIdMap = copyIdentifierMap(idMap);
         auto newTagMap = copyTagMap(tagMap);
-        return std::make_shared<AST::Compound>(resolveBlock(std::dynamic_pointer_cast<AST::Compound>(stmt)->getBlock(), newIdMap, newTagMap));
+        return _arena.alloc<AST::Compound>(resolveBlock(static_cast<AST::Compound *>(stmt)->getBlock(), newIdMap, newTagMap));
     }
     case AST::NodeType::While:
     {
-        auto whileStmt = std::dynamic_pointer_cast<AST::While>(stmt);
+        auto whileStmt = static_cast<AST::While *>(stmt);
 
-        return std::make_shared<AST::While>(
+        return _arena.alloc<AST::While>(
             resolveExp(whileStmt->getCondition(), idMap, tagMap),
             resolveStatement(whileStmt->getBody(), idMap, tagMap),
             whileStmt->getId());
     }
     case AST::NodeType::DoWhile:
     {
-        auto doWhileStmt = std::dynamic_pointer_cast<AST::DoWhile>(stmt);
+        auto doWhileStmt = static_cast<AST::DoWhile *>(stmt);
 
-        return std::make_shared<AST::DoWhile>(
+        return _arena.alloc<AST::DoWhile>(
             resolveStatement(doWhileStmt->getBody(), idMap, tagMap),
             resolveExp(doWhileStmt->getCondition(), idMap, tagMap),
             doWhileStmt->getId());
     }
     case AST::NodeType::For:
     {
-        auto forStmt = std::dynamic_pointer_cast<AST::For>(stmt);
+        auto forStmt = static_cast<AST::For *>(stmt);
 
         // Create copy to preserve current scope for 'For'
         auto newIdMap = copyIdentifierMap(idMap);
@@ -380,23 +368,23 @@ IdentifierResolution::resolveStatement(const std::shared_ptr<AST::Statement> &st
         // Resolve initializer: returns an updated id_map along with the resolved initializer.
         auto resolvedInit = resolveForInit(forStmt->getInit(), newIdMap, newTagMap);
 
-        return std::make_shared<AST::For>(
+        return _arena.alloc<AST::For>(
             resolvedInit,
-            resolveOptionalExp(forStmt->getOptCondition(), newIdMap, newTagMap),
-            resolveOptionalExp(forStmt->getOptPost(), newIdMap, newTagMap),
+            forStmt->getCondition() != nullptr ? resolveExp(forStmt->getCondition(), newIdMap, newTagMap) : nullptr,
+            forStmt->getPost() != nullptr ? resolveExp(forStmt->getPost(), newIdMap, newTagMap) : nullptr,
             resolveStatement(forStmt->getBody(), newIdMap, newTagMap),
             forStmt->getId());
     }
     case AST::NodeType::LabeledStatement:
     {
-        auto labeledStmt = std::dynamic_pointer_cast<AST::LabeledStatement>(stmt);
-        return std::make_shared<AST::LabeledStatement>(labeledStmt->getLabel(), resolveStatement(labeledStmt->getStatement(), idMap, tagMap));
+        auto labeledStmt = static_cast<AST::LabeledStatement *>(stmt);
+        return _arena.alloc<AST::LabeledStatement>(labeledStmt->getLabel(), resolveStatement(labeledStmt->getStatement(), idMap, tagMap));
     }
     case AST::NodeType::Switch:
     {
-        auto switchStmt = std::dynamic_pointer_cast<AST::Switch>(stmt);
+        auto switchStmt = static_cast<AST::Switch *>(stmt);
 
-        return std::make_shared<AST::Switch>(
+        return _arena.alloc<AST::Switch>(
             resolveExp(switchStmt->getControl(), idMap, tagMap),
             resolveStatement(switchStmt->getBody(), idMap, tagMap),
             switchStmt->getOptCases(),
@@ -404,18 +392,18 @@ IdentifierResolution::resolveStatement(const std::shared_ptr<AST::Statement> &st
     }
     case AST::NodeType::Case:
     {
-        auto caseStmt = std::dynamic_pointer_cast<AST::Case>(stmt);
+        auto caseStmt = static_cast<AST::Case *>(stmt);
 
-        return std::make_shared<AST::Case>(
+        return _arena.alloc<AST::Case>(
             resolveExp(caseStmt->getValue(), idMap, tagMap),
             resolveStatement(caseStmt->getBody(), idMap, tagMap),
             caseStmt->getId());
     }
     case AST::NodeType::Default:
     {
-        auto defaultStmt = std::dynamic_pointer_cast<AST::Default>(stmt);
+        auto defaultStmt = static_cast<AST::Default *>(stmt);
 
-        return std::make_shared<AST::Default>(
+        return _arena.alloc<AST::Default>(
             resolveStatement(defaultStmt->getBody(), idMap, tagMap),
             defaultStmt->getId());
     }
@@ -430,8 +418,7 @@ IdentifierResolution::resolveStatement(const std::shared_ptr<AST::Statement> &st
 }
 
 // Helper to resolve local variables; deals with validation and updating variable map
-std::string
-IdentifierResolution::resolveLocalVarHelper(const std::string &name, std::optional<AST::StorageClass> optStorageClass, IdMap &idMap)
+std::string IdentifierResolution::resolveLocalVarHelper(const std::string &name, std::optional<AST::StorageClass> optStorageClass, IdMap &idMap)
 {
     auto it = idMap.find(name);
     if (it != idMap.end() && it->second.fromCurrentScope)
@@ -462,20 +449,18 @@ IdentifierResolution::resolveLocalVarHelper(const std::string &name, std::option
     return uniqueName;
 }
 
-std::shared_ptr<AST::VariableDeclaration>
-IdentifierResolution::resolveLocalVarDeclaration(const std::shared_ptr<AST::VariableDeclaration> &varDecl, IdMap &idMap, TagMap &tagMap)
+AST::VariableDeclaration *IdentifierResolution::resolveLocalVarDeclaration(AST::VariableDeclaration *varDecl, IdMap &idMap, TagMap &tagMap)
 {
     auto uniqueName = resolveLocalVarHelper(varDecl->getName(), varDecl->getOptStorageClass(), idMap);
     auto resolvedType = resolveType(varDecl->getVarType(), tagMap);
-    std::optional<std::shared_ptr<AST::Initializer>> resolvedInit = varDecl->getOptInit().has_value()
-                                                                        ? std::make_optional(resolveInitializer(varDecl->getOptInit().value(), idMap, tagMap))
-                                                                        : std::nullopt;
+    AST::Initializer *resolvedInit = varDecl->getInit() != nullptr
+                                         ? resolveInitializer(varDecl->getInit(), idMap, tagMap)
+                                         : nullptr;
 
-    return std::make_shared<AST::VariableDeclaration>(uniqueName, resolvedInit, resolvedType, varDecl->getOptStorageClass());
+    return _arena.alloc<AST::VariableDeclaration>(uniqueName, resolvedInit, resolvedType, varDecl->getOptStorageClass());
 }
 
-std::shared_ptr<AST::BlockItem>
-IdentifierResolution::resolveBlockItem(const std::shared_ptr<AST::BlockItem> &blockItem, IdMap &idMap, TagMap &tagMap)
+AST::BlockItem *IdentifierResolution::resolveBlockItem(AST::BlockItem *blockItem, IdMap &idMap, TagMap &tagMap)
 {
     switch (blockItem->getType())
     {
@@ -483,19 +468,18 @@ IdentifierResolution::resolveBlockItem(const std::shared_ptr<AST::BlockItem> &bl
     case AST::NodeType::VariableDeclaration:
     case AST::NodeType::TypeDeclaration:
         // resolving a declaration can change the structure or variable map
-        return resolveLocalDeclaration(std::dynamic_pointer_cast<AST::Declaration>(blockItem), idMap, tagMap);
+        return resolveLocalDeclaration(static_cast<AST::Declaration *>(blockItem), idMap, tagMap);
     default:
         // resolving a statement doesn't change the struct or variable map
-        return resolveStatement(std::dynamic_pointer_cast<AST::Statement>(blockItem), idMap, tagMap);
+        return resolveStatement(static_cast<AST::Statement *>(blockItem), idMap, tagMap);
     }
 }
 
-AST::Block
-IdentifierResolution::resolveBlock(const AST::Block &block, IdMap &idMap, TagMap &tagMap)
+AST::Block IdentifierResolution::resolveBlock(const AST::Block &block, IdMap &idMap, TagMap &tagMap)
 {
     AST::Block resolvedBlock = {};
 
-    for (auto &blockItem : block)
+    for (auto blockItem : block)
     {
         auto resolvedItem = resolveBlockItem(blockItem, idMap, tagMap);
         resolvedBlock.push_back(resolvedItem);
@@ -504,16 +488,15 @@ IdentifierResolution::resolveBlock(const AST::Block &block, IdMap &idMap, TagMap
     return resolvedBlock;
 }
 
-std::shared_ptr<AST::Declaration>
-IdentifierResolution::resolveLocalDeclaration(const std::shared_ptr<AST::Declaration> decl, IdMap &idMap, TagMap &tagMap)
+AST::Declaration *IdentifierResolution::resolveLocalDeclaration(AST::Declaration *decl, IdMap &idMap, TagMap &tagMap)
 {
-    if (auto varDecl = std::dynamic_pointer_cast<AST::VariableDeclaration>(decl))
+    if (auto varDecl = dynamic_cast<AST::VariableDeclaration *>(decl))
     {
         return resolveLocalVarDeclaration(varDecl, idMap, tagMap);
     }
-    if (auto fnDecl = std::dynamic_pointer_cast<AST::FunctionDeclaration>(decl))
+    if (auto fnDecl = dynamic_cast<AST::FunctionDeclaration *>(decl))
     {
-        if (fnDecl->getOptBody().has_value())
+        if (fnDecl->getBody() != nullptr)
             throw std::runtime_error("Nested function definitions are not allowed!");
 
         if (fnDecl->getOptStorageClass().has_value() && fnDecl->getOptStorageClass().value() == AST::StorageClass::Static)
@@ -521,15 +504,14 @@ IdentifierResolution::resolveLocalDeclaration(const std::shared_ptr<AST::Declara
 
         return resolveFunDeclaration(fnDecl, idMap, tagMap);
     }
-    if (auto typeDecl = std::dynamic_pointer_cast<AST::TypeDeclaration>(decl))
+    if (auto typeDecl = dynamic_cast<AST::TypeDeclaration *>(decl))
     {
         return resolveTagDeclaration(typeDecl, tagMap);
     }
     throw std::runtime_error("Internal error: Unknown declaration!");
 }
 
-std::vector<std::string>
-IdentifierResolution::resolveParams(const std::vector<std::string> &params, IdMap &idMap)
+std::vector<std::string> IdentifierResolution::resolveParams(const std::vector<std::string> &params, IdMap &idMap)
 {
     std::vector<std::string> resolvedParams;
     resolvedParams.reserve(params.size());
@@ -541,8 +523,7 @@ IdentifierResolution::resolveParams(const std::vector<std::string> &params, IdMa
     return resolvedParams;
 }
 
-std::shared_ptr<AST::TypeDeclaration>
-IdentifierResolution::resolveTagDeclaration(const std::shared_ptr<AST::TypeDeclaration> &decl, TagMap &tagMap)
+AST::TypeDeclaration *IdentifierResolution::resolveTagDeclaration(AST::TypeDeclaration *decl, TagMap &tagMap)
 {
     auto it = tagMap.find(decl->getTag());
     std::string resolvedTag;
@@ -563,19 +544,18 @@ IdentifierResolution::resolveTagDeclaration(const std::shared_ptr<AST::TypeDecla
     }
 
     // note that we need to use new tag map here in case member type is derived from this type
-    std::vector<std::shared_ptr<AST::MemberDeclaration>> resolvedMembers{};
+    std::vector<AST::MemberDeclaration *> resolvedMembers{};
     for (auto member : decl->getMembers())
     {
         auto memberType = std::make_shared<Types::DataType>(resolveType(*member->getMemberType(), tagMap));
-        auto resolvedMember = std::make_shared<AST::MemberDeclaration>(member->getMemberName(), memberType);
+        auto resolvedMember = _arena.alloc<AST::MemberDeclaration>(member->getMemberName(), memberType);
         resolvedMembers.push_back(resolvedMember);
     }
 
-    return std::make_shared<AST::TypeDeclaration>(decl->getStructOrUnion(), resolvedTag, resolvedMembers);
+    return _arena.alloc<AST::TypeDeclaration>(decl->getStructOrUnion(), resolvedTag, resolvedMembers);
 }
 
-std::shared_ptr<AST::VariableDeclaration>
-IdentifierResolution::resolveGlobalScopeVariableDeclaration(const std::shared_ptr<AST::VariableDeclaration> &varDecl, IdMap &idMap, TagMap &tagMap)
+AST::VariableDeclaration *IdentifierResolution::resolveGlobalScopeVariableDeclaration(AST::VariableDeclaration *varDecl, IdMap &idMap, TagMap &tagMap)
 {
     auto resolvedVarType = resolveType(varDecl->getVarType(), tagMap);
     idMap.insert_or_assign(varDecl->getName(), IdMapEntry{
@@ -584,11 +564,10 @@ IdentifierResolution::resolveGlobalScopeVariableDeclaration(const std::shared_pt
                                                    .hasLinkage = true,
                                                });
 
-    return std::make_shared<AST::VariableDeclaration>(varDecl->getName(), varDecl->getOptInit(), resolvedVarType, varDecl->getOptStorageClass());
+    return _arena.alloc<AST::VariableDeclaration>(varDecl->getName(), varDecl->getInit(), resolvedVarType, varDecl->getOptStorageClass());
 }
 
-std::shared_ptr<AST::FunctionDeclaration>
-IdentifierResolution::resolveFunDeclaration(const std::shared_ptr<AST::FunctionDeclaration> &fnDecl, IdMap &idMap, TagMap &tagMap)
+AST::FunctionDeclaration *IdentifierResolution::resolveFunDeclaration(AST::FunctionDeclaration *fnDecl, IdMap &idMap, TagMap &tagMap)
 {
     auto entry = idMap.find(fnDecl->getName());
 
@@ -608,28 +587,27 @@ IdentifierResolution::resolveFunDeclaration(const std::shared_ptr<AST::FunctionD
     auto innerMap = copyIdentifierMap(idMap);
     std::vector<std::string> resolvedParams = resolveParams(fnDecl->getParams(), innerMap);
     auto innerTagMap = copyTagMap(tagMap);
-    std::optional<AST::Block> resolvedBody = std::nullopt;
+    AST::Block *resolvedBody = nullptr;
 
-    if (fnDecl->getOptBody().has_value())
+    if (fnDecl->getBody() != nullptr)
     {
-        resolvedBody = std::make_optional(resolveBlock(fnDecl->getOptBody().value(), innerMap, innerTagMap));
+        resolvedBody = _arena.alloc<AST::Block>(resolveBlock(*fnDecl->getBody(), innerMap, innerTagMap));
     }
 
-    return std::make_shared<AST::FunctionDeclaration>(fnDecl->getName(), resolvedParams, resolvedBody, resolvedType, fnDecl->getOptStorageClass());
+    return _arena.alloc<AST::FunctionDeclaration>(fnDecl->getName(), resolvedParams, resolvedBody, resolvedType, fnDecl->getOptStorageClass());
 }
 
-std::shared_ptr<AST::Declaration>
-IdentifierResolution::resolveGlobalDeclaration(const std::shared_ptr<AST::Declaration> &decl, IdMap &idMap, TagMap &tagMap)
+AST::Declaration *IdentifierResolution::resolveGlobalDeclaration(AST::Declaration *decl, IdMap &idMap, TagMap &tagMap)
 {
-    if (auto fnDecl = std::dynamic_pointer_cast<AST::FunctionDeclaration>(decl))
+    if (auto fnDecl = dynamic_cast<AST::FunctionDeclaration *>(decl))
     {
         return resolveFunDeclaration(fnDecl, idMap, tagMap);
     }
-    else if (auto varDecl = std::dynamic_pointer_cast<AST::VariableDeclaration>(decl))
+    else if (auto varDecl = dynamic_cast<AST::VariableDeclaration *>(decl))
     {
         return resolveGlobalScopeVariableDeclaration(varDecl, idMap, tagMap);
     }
-    else if (auto typeDecl = std::dynamic_pointer_cast<AST::TypeDeclaration>(decl))
+    else if (auto typeDecl = dynamic_cast<AST::TypeDeclaration *>(decl))
     {
         return resolveTagDeclaration(typeDecl, tagMap);
     }
@@ -639,18 +617,17 @@ IdentifierResolution::resolveGlobalDeclaration(const std::shared_ptr<AST::Declar
     }
 }
 
-std::shared_ptr<AST::Program>
-IdentifierResolution::resolve(const std::shared_ptr<AST::Program> &prog)
+AST::Program *IdentifierResolution::resolve(AST::Program *prog)
 {
-    std::vector<std::shared_ptr<AST::Declaration>> resolvedDecls{};
+    std::vector<AST::Declaration *> resolvedDecls{};
     resolvedDecls.reserve(prog->getDeclarations().size());
     IdMap idMap{};
     TagMap strctMap{};
 
-    for (const auto &decl : prog->getDeclarations())
+    for (const auto decl : prog->getDeclarations())
     {
         resolvedDecls.push_back(resolveGlobalDeclaration(decl, idMap, strctMap));
     }
 
-    return std::make_shared<AST::Program>(resolvedDecls);
+    return _arena.alloc<AST::Program>(resolvedDecls);
 }

@@ -2,9 +2,9 @@
 #define ASSEMBLY_H
 
 #include <string>
-#include <memory>
 #include <vector>
 #include <cstdint>
+#include <memory>
 
 #include "Initializers.h"
 #include "./utils/VariantHelper.h"
@@ -120,28 +120,24 @@ namespace Assembly
     struct Byte
     {
         Byte() {}
-
         std::string toString() const { return "Byte"; }
     };
 
     struct Longword
     {
         Longword() {}
-
         std::string toString() const { return "Longword"; }
     };
 
     struct Quadword
     {
         Quadword() {}
-
         std::string toString() const { return "Quadword"; }
     };
 
     struct Double
     {
         Double() {}
-
         std::string toString() const { return "Double"; }
     };
 
@@ -151,7 +147,6 @@ namespace Assembly
         int alignment;
 
         ByteArray(int size, int alignment) : size{size}, alignment{alignment} {}
-
         std::string toString() const { return "ByteArray(int=" + std::to_string(size) + ", alignment=" + std::to_string(alignment) + ")"; }
     };
 
@@ -169,30 +164,11 @@ namespace Assembly
     inline bool isAsmDouble(const AsmType &type) { return isVariant<Double>(type); }
     inline bool isAsmByteArray(const AsmType &type) { return isVariant<ByteArray>(type); }
 
-    inline std::optional<Byte> getByte(const AsmType &type)
-    {
-        return getVariant<Byte>(type);
-    }
-
-    inline std::optional<Longword> getLongword(const AsmType &type)
-    {
-        return getVariant<Longword>(type);
-    }
-
-    inline std::optional<Quadword> getQuadword(const AsmType &type)
-    {
-        return getVariant<Quadword>(type);
-    }
-
-    inline std::optional<Double> getDouble(const AsmType &type)
-    {
-        return getVariant<Double>(type);
-    }
-
-    inline std::optional<ByteArray> getByteArray(const AsmType &type)
-    {
-        return getVariant<ByteArray>(type);
-    }
+    inline std::optional<Byte> getByte(const AsmType &type) { return getVariant<Byte>(type); }
+    inline std::optional<Longword> getLongword(const AsmType &type) { return getVariant<Longword>(type); }
+    inline std::optional<Quadword> getQuadword(const AsmType &type) { return getVariant<Quadword>(type); }
+    inline std::optional<Double> getDouble(const AsmType &type) { return getVariant<Double>(type); }
+    inline std::optional<ByteArray> getByteArray(const AsmType &type) { return getVariant<ByteArray>(type); }
 
     enum class RegName
     {
@@ -303,11 +279,7 @@ namespace Assembly
     class Imm : public Operand
     {
     public:
-        Imm(uint64_t value)
-            : Operand(NodeType::Imm), _value{value}
-        {
-        }
-
+        Imm(uint64_t value) : Operand(NodeType::Imm), _value{value} {}
         uint64_t getValue() const { return _value; }
 
     private:
@@ -337,14 +309,12 @@ namespace Assembly
     class Memory : public Operand
     {
     public:
-        Memory(std::shared_ptr<Reg> reg, int offset)
-            : Operand(NodeType::Memory), _reg{reg}, _offset{offset} {}
-
-        auto &getReg() const { return _reg; }
-        auto getOffset() const { return _offset; }
+        Memory(Reg *reg, int offset) : Operand(NodeType::Memory), _reg{reg}, _offset{offset} {}
+        Reg *getReg() const { return _reg; }
+        int getOffset() const { return _offset; }
 
     private:
-        std::shared_ptr<Reg> _reg;
+        Reg *_reg;
         int _offset;
     };
 
@@ -353,7 +323,7 @@ namespace Assembly
     public:
         Data(const std::string &name, int offset) : Operand(NodeType::Data), _name{name}, _offset{offset} {}
         const std::string &getName() const { return _name; }
-        auto getOffset() const { return _offset; }
+        int getOffset() const { return _offset; }
 
     private:
         std::string _name;
@@ -363,9 +333,7 @@ namespace Assembly
     class PseudoMem : public Operand
     {
     public:
-        PseudoMem(const std::string &base, int offset)
-            : Operand(NodeType::PseudoMem), _base{base}, _offset{offset} {}
-
+        PseudoMem(const std::string &base, int offset) : Operand(NodeType::PseudoMem), _base{base}, _offset{offset} {}
         const std::string &getBase() const { return _base; }
         int getOffset() const { return _offset; }
 
@@ -377,219 +345,194 @@ namespace Assembly
     class Indexed : public Operand
     {
     public:
-        Indexed(std::shared_ptr<Reg> base, std::shared_ptr<Reg> index, int scale)
-            : Operand(NodeType::Indexed), _base{base}, _index{index}, _scale{scale} {}
-
-        auto &getBase() const { return _base; }
-        auto &getIndex() const { return _index; }
+        Indexed(Reg *base, Reg *index, int scale) : Operand(NodeType::Indexed), _base{base}, _index{index}, _scale{scale} {}
+        Reg *getBase() const { return _base; }
+        Reg *getIndex() const { return _index; }
         int getScale() const { return _scale; }
 
     private:
-        std::shared_ptr<Reg> _base;
-        std::shared_ptr<Reg> _index;
+        Reg *_base;
+        Reg *_index;
         int _scale;
     };
 
     class Mov : public Instruction
     {
     public:
-        Mov(std::shared_ptr<AsmType> asmType, std::shared_ptr<Operand> src, std::shared_ptr<Operand> dst)
-            : Instruction(NodeType::Mov), _asmType{asmType}, _src{src}, _dst{dst}
-        {
-        }
-
-        auto &getAsmType() const { return _asmType; }
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Mov(AsmType *asmType, Operand *src, Operand *dst)
+            : Instruction(NodeType::Mov), _asmType{asmType}, _src{src}, _dst{dst} {}
+        AsmType *getAsmType() const { return _asmType; }
+        Operand *getSrc() const { return _src; }
+        Operand *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<AsmType> _asmType;
-        std::shared_ptr<Operand> _src;
-        std::shared_ptr<Operand> _dst;
+        AsmType *_asmType;
+        Operand *_src;
+        Operand *_dst;
     };
 
     class Movsx : public Instruction
     {
     public:
-        Movsx(std::shared_ptr<AsmType> srcType, std::shared_ptr<AsmType> dstType, std::shared_ptr<Operand> src, std::shared_ptr<Operand> dst)
-            : Instruction(NodeType::Movsx), _srcType{srcType}, _dstType{dstType}, _src{src}, _dst{dst}
-        {
-        }
-
-        auto &getSrcType() const { return _srcType; }
-        auto &getDstType() const { return _dstType; }
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Movsx(AsmType *srcType, AsmType *dstType, Operand *src, Operand *dst)
+            : Instruction(NodeType::Movsx), _srcType{srcType}, _dstType{dstType}, _src{src}, _dst{dst} {}
+        AsmType *getSrcType() const { return _srcType; }
+        AsmType *getDstType() const { return _dstType; }
+        Operand *getSrc() const { return _src; }
+        Operand *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<AsmType> _srcType;
-        std::shared_ptr<AsmType> _dstType;
-        std::shared_ptr<Operand> _src;
-        std::shared_ptr<Operand> _dst;
+        AsmType *_srcType;
+        AsmType *_dstType;
+        Operand *_src;
+        Operand *_dst;
     };
 
     class MovZeroExtend : public Instruction
     {
     public:
-        MovZeroExtend(std::shared_ptr<AsmType> srcType, std::shared_ptr<AsmType> dstType, std::shared_ptr<Operand> src, std::shared_ptr<Operand> dst)
-            : Instruction(NodeType::MovZeroExtend), _srcType{srcType}, _dstType{dstType}, _src{src}, _dst{dst}
-        {
-        }
-
-        auto &getSrcType() const { return _srcType; }
-        auto &getDstType() const { return _dstType; }
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        MovZeroExtend(AsmType *srcType, AsmType *dstType, Operand *src, Operand *dst)
+            : Instruction(NodeType::MovZeroExtend), _srcType{srcType}, _dstType{dstType}, _src{src}, _dst{dst} {}
+        AsmType *getSrcType() const { return _srcType; }
+        AsmType *getDstType() const { return _dstType; }
+        Operand *getSrc() const { return _src; }
+        Operand *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<AsmType> _srcType;
-        std::shared_ptr<AsmType> _dstType;
-        std::shared_ptr<Operand> _src;
-        std::shared_ptr<Operand> _dst;
+        AsmType *_srcType;
+        AsmType *_dstType;
+        Operand *_src;
+        Operand *_dst;
     };
 
     class Lea : public Instruction
     {
     public:
-        Lea(std::shared_ptr<Operand> src, std::shared_ptr<Operand> dst)
-            : Instruction(NodeType::Lea), _src{src}, _dst{dst}
-        {
-        }
-
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Lea(Operand *src, Operand *dst) : Instruction(NodeType::Lea), _src{src}, _dst{dst} {}
+        Operand *getSrc() const { return _src; }
+        Operand *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<Operand> _src;
-        std::shared_ptr<Operand> _dst;
+        Operand *_src;
+        Operand *_dst;
     };
 
     class Cvttsd2si : public Instruction
     {
     public:
-        Cvttsd2si(std::shared_ptr<AsmType> asmType, std::shared_ptr<Operand> src, std::shared_ptr<Operand> dst)
-            : Instruction(NodeType::Cvttsd2si), _asmType{asmType}, _src{src}, _dst{dst}
-        {
-        }
-
-        auto &getAsmType() const { return _asmType; }
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Cvttsd2si(AsmType *asmType, Operand *src, Operand *dst)
+            : Instruction(NodeType::Cvttsd2si), _asmType{asmType}, _src{src}, _dst{dst} {}
+        AsmType *getAsmType() const { return _asmType; }
+        Operand *getSrc() const { return _src; }
+        Operand *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<AsmType> _asmType;
-        std::shared_ptr<Operand> _src;
-        std::shared_ptr<Operand> _dst;
+        AsmType *_asmType;
+        Operand *_src;
+        Operand *_dst;
     };
 
     class Cvtsi2sd : public Instruction
     {
     public:
-        Cvtsi2sd(std::shared_ptr<AsmType> asmType, std::shared_ptr<Operand> src, std::shared_ptr<Operand> dst)
-            : Instruction(NodeType::Cvtsi2sd), _asmType{asmType}, _src{src}, _dst{dst}
-        {
-        }
-
-        auto &getAsmType() const { return _asmType; }
-        auto &getSrc() const { return _src; }
-        auto &getDst() const { return _dst; }
+        Cvtsi2sd(AsmType *asmType, Operand *src, Operand *dst)
+            : Instruction(NodeType::Cvtsi2sd), _asmType{asmType}, _src{src}, _dst{dst} {}
+        AsmType *getAsmType() const { return _asmType; }
+        Operand *getSrc() const { return _src; }
+        Operand *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<AsmType> _asmType;
-        std::shared_ptr<Operand> _src;
-        std::shared_ptr<Operand> _dst;
+        AsmType *_asmType;
+        Operand *_src;
+        Operand *_dst;
     };
 
     class Unary : public Instruction
     {
     public:
-        Unary(UnaryOp op, std::shared_ptr<AsmType> asmType, std::shared_ptr<Operand> operand) : Instruction(NodeType::Unary), _op{op}, _asmType{asmType}, _operand{std::move(operand)} {}
-
+        Unary(UnaryOp op, AsmType *asmType, Operand *operand)
+            : Instruction(NodeType::Unary), _op{op}, _asmType{asmType}, _operand{operand} {}
         UnaryOp getOp() const { return _op; }
-        auto &getAsmType() const { return _asmType; }
-        auto &getOperand() const { return _operand; }
+        AsmType *getAsmType() const { return _asmType; }
+        Operand *getOperand() const { return _operand; }
 
     private:
         UnaryOp _op;
-        std::shared_ptr<AsmType> _asmType;
-        std::shared_ptr<Operand> _operand;
+        AsmType *_asmType;
+        Operand *_operand;
     };
 
     class Binary : public Instruction
     {
     public:
-        Binary(BinaryOp op, std::shared_ptr<AsmType> asmType, std::shared_ptr<Operand> src, std::shared_ptr<Operand> dst)
+        Binary(BinaryOp op, AsmType *asmType, Operand *src, Operand *dst)
             : Instruction(NodeType::Binary), _op{op}, _asmType{asmType}, _src{src}, _dst{dst} {}
-
         BinaryOp getOp() const { return _op; }
-        auto &getAsmType() const { return _asmType; }
-        std::shared_ptr<Operand> getSrc() const { return _src; }
-        std::shared_ptr<Operand> getDst() const { return _dst; }
+        AsmType *getAsmType() const { return _asmType; }
+        Operand *getSrc() const { return _src; }
+        Operand *getDst() const { return _dst; }
 
     private:
         BinaryOp _op;
-        std::shared_ptr<AsmType> _asmType;
-        std::shared_ptr<Operand> _src;
-        std::shared_ptr<Operand> _dst;
+        AsmType *_asmType;
+        Operand *_src;
+        Operand *_dst;
     };
 
     class Cmp : public Instruction
     {
     public:
-        Cmp(std::shared_ptr<AsmType> asmType, std::shared_ptr<Operand> src, std::shared_ptr<Operand> dst)
-            : Instruction(NodeType::Cmp), _asmType{asmType}, _src{std::move(src)}, _dst{std::move(dst)} {}
-
-        auto &getAsmType() const { return _asmType; }
-        auto getSrc() const { return _src; }
-        auto getDst() const { return _dst; }
+        Cmp(AsmType *asmType, Operand *src, Operand *dst)
+            : Instruction(NodeType::Cmp), _asmType{asmType}, _src{src}, _dst{dst} {}
+        AsmType *getAsmType() const { return _asmType; }
+        Operand *getSrc() const { return _src; }
+        Operand *getDst() const { return _dst; }
 
     private:
-        std::shared_ptr<AsmType> _asmType;
-        std::shared_ptr<Operand> _src;
-        std::shared_ptr<Operand> _dst;
+        AsmType *_asmType;
+        Operand *_src;
+        Operand *_dst;
     };
 
     class Idiv : public Instruction
     {
     public:
-        Idiv(std::shared_ptr<AsmType> asmType, std::shared_ptr<Operand> operand) : Instruction(NodeType::Idiv), _asmType{asmType}, _operand{operand} {}
-        auto &getAsmType() const { return _asmType; }
-        std::shared_ptr<Operand> getOperand() const { return _operand; }
+        Idiv(AsmType *asmType, Operand *operand) : Instruction(NodeType::Idiv), _asmType{asmType}, _operand{operand} {}
+        AsmType *getAsmType() const { return _asmType; }
+        Operand *getOperand() const { return _operand; }
 
     private:
-        std::shared_ptr<AsmType> _asmType;
-        std::shared_ptr<Operand> _operand;
+        AsmType *_asmType;
+        Operand *_operand;
     };
 
     class Div : public Instruction
     {
     public:
-        Div(std::shared_ptr<AsmType> asmType, std::shared_ptr<Operand> operand) : Instruction(NodeType::Div), _asmType{asmType}, _operand{operand} {}
-        auto &getAsmType() const { return _asmType; }
-        std::shared_ptr<Operand> getOperand() const { return _operand; }
+        Div(AsmType *asmType, Operand *operand) : Instruction(NodeType::Div), _asmType{asmType}, _operand{operand} {}
+        AsmType *getAsmType() const { return _asmType; }
+        Operand *getOperand() const { return _operand; }
 
     private:
-        std::shared_ptr<AsmType> _asmType;
-        std::shared_ptr<Operand> _operand;
+        AsmType *_asmType;
+        Operand *_operand;
     };
 
     class Cdq : public Instruction
     {
     public:
-        Cdq(std::shared_ptr<AsmType> asmType) : Instruction(NodeType::Cdq), _asmType{asmType} {}
-        auto &getAsmType() const { return _asmType; }
+        Cdq(AsmType *asmType) : Instruction(NodeType::Cdq), _asmType{asmType} {}
+        AsmType *getAsmType() const { return _asmType; }
 
     private:
-        std::shared_ptr<AsmType> _asmType;
+        AsmType *_asmType;
     };
 
     class Jmp : public Instruction
     {
     public:
-        Jmp(const std::string &target)
-            : Instruction(NodeType::Jmp), _target{std::move(target)} {}
-
-        auto getTarget() const { return _target; }
+        Jmp(const std::string &target) : Instruction(NodeType::Jmp), _target{target} {}
+        const std::string &getTarget() const { return _target; }
 
     private:
         std::string _target;
@@ -599,10 +542,9 @@ namespace Assembly
     {
     public:
         JmpCC(CondCode condCode, const std::string &target)
-            : Instruction(NodeType::JmpCC), _condCode{condCode}, _target{std::move(target)} {}
-
-        auto getCondCode() const { return _condCode; }
-        auto getTarget() const { return _target; }
+            : Instruction(NodeType::JmpCC), _condCode{condCode}, _target{target} {}
+        CondCode getCondCode() const { return _condCode; }
+        const std::string &getTarget() const { return _target; }
 
     private:
         CondCode _condCode;
@@ -612,24 +554,21 @@ namespace Assembly
     class SetCC : public Instruction
     {
     public:
-        SetCC(CondCode condCode, std::shared_ptr<Operand> operand)
-            : Instruction(NodeType::SetCC), _condCode{condCode}, _operand{std::move(operand)} {}
-
-        auto getCondCode() const { return _condCode; }
-        auto getOperand() const { return _operand; }
+        SetCC(CondCode condCode, Operand *operand)
+            : Instruction(NodeType::SetCC), _condCode{condCode}, _operand{operand} {}
+        CondCode getCondCode() const { return _condCode; }
+        Operand *getOperand() const { return _operand; }
 
     private:
         CondCode _condCode;
-        std::shared_ptr<Operand> _operand;
+        Operand *_operand;
     };
 
     class Label : public Instruction
     {
     public:
-        Label(const std::string &name)
-            : Instruction(NodeType::Label), _name{std::move(name)} {}
-
-        auto getName() const { return _name; }
+        Label(const std::string &name) : Instruction(NodeType::Label), _name{name} {}
+        const std::string &getName() const { return _name; }
 
     private:
         std::string _name;
@@ -638,21 +577,21 @@ namespace Assembly
     class Push : public Instruction
     {
     public:
-        Push(const std::shared_ptr<Operand> &operand) : Instruction(NodeType::Push), _operand{operand} {}
-        const std::shared_ptr<Operand> &getOperand() const { return _operand; }
+        Push(Operand *operand) : Instruction(NodeType::Push), _operand{operand} {}
+        Operand *getOperand() const { return _operand; }
 
     private:
-        std::shared_ptr<Operand> _operand;
+        Operand *_operand;
     };
 
     class Pop : public Instruction
     {
     public:
-        Pop(std::shared_ptr<Reg> reg) : Instruction(NodeType::Pop), _reg{reg} {}
-        std::shared_ptr<Reg> getReg() const { return _reg; }
+        Pop(Reg *reg) : Instruction(NodeType::Pop), _reg{reg} {}
+        Reg *getReg() const { return _reg; }
 
     private:
-        std::shared_ptr<Reg> _reg;
+        Reg *_reg;
     };
 
     class Call : public Instruction
@@ -674,13 +613,13 @@ namespace Assembly
     class StaticVariable : public TopLevel
     {
     public:
-        StaticVariable(const std::string &name, bool global, int alignment, std::vector<std::shared_ptr<Initializers::StaticInit>> inits)
+        StaticVariable(const std::string &name, bool global, int alignment, const std::vector<std::shared_ptr<Initializers::StaticInit>> &inits)
             : TopLevel(NodeType::StaticVariable), _name{name}, _global{global}, _alignment{alignment}, _inits{inits} {}
 
         const std::string &getName() const { return _name; }
         bool isGlobal() const { return _global; }
-        auto &getAlignment() const { return _alignment; }
-        auto &getInits() const { return _inits; }
+        int getAlignment() const { return _alignment; }
+        const std::vector<std::shared_ptr<Initializers::StaticInit>> &getInits() const { return _inits; }
 
     private:
         std::string _name;
@@ -696,8 +635,8 @@ namespace Assembly
             : TopLevel(NodeType::StaticConstant), _name{name}, _alignment{alignment}, _init{init} {}
 
         const std::string &getName() const { return _name; }
-        auto &getAlignment() const { return _alignment; }
-        auto &getInit() const { return _init; }
+        int getAlignment() const { return _alignment; }
+        const Initializers::StaticInit &getInit() const { return _init; }
 
     private:
         std::string _name;
@@ -708,30 +647,30 @@ namespace Assembly
     class Function : public TopLevel
     {
     public:
-        Function(const std::string &name, bool global, const std::vector<std::shared_ptr<Instruction>> &instructions)
+        Function(const std::string &name, bool global, const std::vector<Instruction *> &instructions)
             : TopLevel(NodeType::Function), _name{name}, _global{global}, _instructions{instructions}
         {
         }
 
         const std::string &getName() const { return _name; }
         bool isGlobal() const { return _global; }
-        const std::vector<std::shared_ptr<Instruction>> &getInstructions() const { return _instructions; }
+        const std::vector<Instruction *> &getInstructions() const { return _instructions; }
 
     private:
         std::string _name;
         bool _global;
-        std::vector<std::shared_ptr<Instruction>> _instructions;
+        std::vector<Instruction *> _instructions;
     };
 
     class Program : public Node
     {
     public:
-        Program(const std::vector<std::shared_ptr<TopLevel>> &topLevels) : Node(NodeType::Program), _topLevels{topLevels} {}
+        Program(const std::vector<TopLevel *> &topLevels) : Node(NodeType::Program), _topLevels{topLevels} {}
 
-        const std::vector<std::shared_ptr<TopLevel>> &getTopLevels() const { return _topLevels; }
+        const std::vector<TopLevel *> &getTopLevels() const { return _topLevels; }
 
     private:
-        std::vector<std::shared_ptr<TopLevel>> _topLevels;
+        std::vector<TopLevel *> _topLevels;
     };
 
     // We use structs and variant to represent AsmType.

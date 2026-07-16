@@ -4,7 +4,6 @@
 #include <iostream>
 #include <sstream>
 #include <string>
-#include <memory>
 #include "./../Assembly.h"
 
 class CodeGenPrettyPrint
@@ -199,7 +198,6 @@ public:
 
 private:
     int indentLevel;
-
     void increaseIndent() { indentLevel++; }
     void decreaseIndent() { indentLevel--; }
     std::string getIndent() const { return std::string(indentLevel * 4, ' '); }
@@ -208,23 +206,21 @@ private:
     {
         std::cout << getIndent() << "Program(\n";
         increaseIndent();
-
-        for (const auto &tl : program.getTopLevels())
+        for (auto tl : program.getTopLevels())
         {
-            if (auto fn = std::dynamic_pointer_cast<Assembly::Function>(tl))
+            if (auto fn = dynamic_cast<Assembly::Function *>(tl))
             {
                 visitFunction(*fn);
             }
-            else if (auto var = std::dynamic_pointer_cast<Assembly::StaticVariable>(tl))
+            else if (auto var = dynamic_cast<Assembly::StaticVariable *>(tl))
             {
                 visitStaticVariable(*var);
             }
-            else if (auto c = std::dynamic_pointer_cast<Assembly::StaticConstant>(tl))
+            else if (auto c = dynamic_cast<Assembly::StaticConstant *>(tl))
             {
                 visitStaticConstant(*c);
             }
         }
-
         decreaseIndent();
         std::cout << getIndent() << ")\n";
     }
@@ -237,7 +233,7 @@ private:
         std::cout << getIndent() << "global=\"" << func.isGlobal() << "\",\n";
         std::cout << getIndent() << "instructions=\n";
         increaseIndent();
-        for (const auto &instr : func.getInstructions())
+        for (auto instr : func.getInstructions())
         {
             visit(*instr);
         }
@@ -272,7 +268,6 @@ private:
         std::cout << getIndent() << "name=\"" << staticVar.getName() << "\",\n";
         std::cout << getIndent() << "alignment=" << std::to_string(staticVar.getAlignment()) << "\",\n";
         std::cout << getIndent() << "init=\"" << Initializers::toString(staticVar.getInit()) << "\",\n";
-
         decreaseIndent();
         std::cout << getIndent() << "),\n";
     }
@@ -473,7 +468,6 @@ private:
     {
         if (indent)
             std::cout << getIndent();
-
         std::cout << "JmpCC(\n";
         increaseIndent();
         std::cout << getIndent() << "condCode=" << showCondCode(jmpCC.getCondCode()) << ",\n";
@@ -486,7 +480,6 @@ private:
     {
         if (indent)
             std::cout << getIndent();
-
         std::cout << "SetCC(\n";
         increaseIndent();
         std::cout << getIndent() << "condCode=" << showCondCode(setCC.getCondCode()) << ",\n";
@@ -507,7 +500,6 @@ private:
     {
         if (indent)
             std::cout << getIndent();
-
         std::cout << "Push(\n";
         increaseIndent();
         std::cout << getIndent() << "operand=";
@@ -520,7 +512,6 @@ private:
     {
         if (indent)
             std::cout << getIndent();
-
         std::cout << "Pop(\n";
         increaseIndent();
         std::cout << getIndent() << "reg=";
@@ -638,5 +629,4 @@ private:
         }
     }
 };
-
 #endif

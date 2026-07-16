@@ -2,21 +2,21 @@
 
 #include <set>
 #include <string>
-#include <memory>
 #include <vector>
 #include <optional>
 #include <variant>
 #include "../CFG.h"
 #include "../Symbols.h"
-#include "../TACKY.h"
+#include "../Tacky.h"
+#include "../utils/ArenaAllocator.h"
 
 namespace CopyPropa
 {
 
     struct Copy
     {
-        std::shared_ptr<TACKY::Val> src;
-        std::shared_ptr<TACKY::Val> dst;
+        TACKY::Val *src;
+        TACKY::Val *dst;
 
         bool operator<(const Copy &other) const;
         bool operator==(const Copy &other) const;
@@ -35,6 +35,7 @@ namespace CopyPropa
         const std::set<std::string> &aliasedVars,
         const cfg::Graph<std::monostate, TACKY::Instruction> &cfg,
         const Symbols::SymbolTable &symbolTable,
+        ArenaAllocator &arena,
         bool debug);
 
 }

@@ -1,4 +1,3 @@
-
 #include "SemanticAnalyzer.h"
 #include "IdentifierResolution.h"
 #include "ValidateLabels.h"
@@ -6,24 +5,24 @@
 #include "CollectSwitchCases.h"
 #include "TypeChecker.h"
 
-SemanticAnalyzer::SemanticAnalyzer(Symbols::SymbolTable &symbolTable, TypeTableNS::TypeTable &typeTable)
-    : _symbolTable(symbolTable), _typeTable(typeTable) {}
+SemanticAnalyzer::SemanticAnalyzer(Symbols::SymbolTable &symbolTable, TypeTableNS::TypeTable &typeTable, ArenaAllocator &arena)
+    : _symbolTable(symbolTable), _typeTable(typeTable), _arena(arena) {}
 
-std::shared_ptr<AST::Program> SemanticAnalyzer::analyze(std::shared_ptr<AST::Program> ast)
+AST::Program *SemanticAnalyzer::analyze(AST::Program *ast)
 {
-    auto idResolver = IdentifierResolution();
+    auto idResolver = IdentifierResolution(_arena);
     auto transformedAst = idResolver.resolve(ast);
 
-    auto validateLabels = ValidateLabels();
+    auto validateLabels = ValidateLabels(_arena);
     auto validatedAst = validateLabels.validateLabels(transformedAst);
 
-    auto loopLabeler = LoopLabeling();
+    auto loopLabeler = LoopLabeling(_arena);
     auto labeledAst = loopLabeler.labelLoops(validatedAst);
 
-    auto typeChecker = TypeChecker(_symbolTable, _typeTable);
+    auto typeChecker = TypeChecker(_symbolTable, _typeTable, _arena);
     auto typeCheckedAst = typeChecker.typeCheck(labeledAst);
 
-    auto switchCasesCollector = CollectSwitchCases();
+    auto switchCasesCollector = CollectSwitchCases(_arena);
     auto finalAst = switchCasesCollector.analyzeSwitches(typeCheckedAst);
 
     return finalAst;

@@ -1,17 +1,16 @@
 #include <optional>
-#include <memory>
 #include <string>
 #include <map>
 #include <cstdint>
+#include <stdexcept>
 
-#include "AST.h"
+#include "../AST.h"
 #include "CollectSwitchCases.h"
-#include "UniqueIds.h"
-#include "Const.h"
-#include "ConstConvert.h"
+#include "../UniqueIds.h"
+#include "../Const.h"
+#include "../ConstConvert.h"
 
-std::tuple<OptSwitchCtx, std::shared_ptr<AST::Statement>, std::string>
-CollectSwitchCases::analyzeCaseOrDefault(std::optional<std::shared_ptr<Constants::Const>> key, OptSwitchCtx optSwitchCtx, const std::string &lbl, const std::shared_ptr<AST::Statement> &innerStmt)
+std::tuple<OptSwitchCtx, AST::Statement *, std::string> CollectSwitchCases::analyzeCaseOrDefault(std::shared_ptr<Constants::Const> key, OptSwitchCtx optSwitchCtx, const std::string &lbl, AST::Statement *innerStmt)
 {
     // Make sure we're in a switch statement
     if (!optSwitchCtx.has_value())
@@ -19,12 +18,12 @@ CollectSwitchCases::analyzeCaseOrDefault(std::optional<std::shared_ptr<Constants
 
     auto [switchType, caseMap] = optSwitchCtx.value();
 
-    auto convertedKey = key.has_value() ? std::make_optional(ConstConvert::convert(switchType, key.value())) : std::nullopt;
+    auto convertedKey = key != nullptr ? ConstConvert::convert(switchType, key) : nullptr;
 
     // Check for duplicates
     if (caseMap.find(convertedKey) != caseMap.end())
     {
-        if (convertedKey.has_value())
+        if (convertedKey != nullptr)
         {
             throw std::runtime_error("Duplicate case in switch statement");
         }
@@ -50,46 +49,38 @@ CollectSwitchCases::analyzeCaseOrDefault(std::optional<std::shared_ptr<Constants
     };
 }
 
-std::pair<OptSwitchCtx, std::shared_ptr<AST::Statement>>
-CollectSwitchCases::analyzeStatement(const std::shared_ptr<AST::Statement> &stmt, OptSwitchCtx optSwitchCtx)
+std::pair<OptSwitchCtx, AST::Statement *> CollectSwitchCases::analyzeStatement(AST::Statement *stmt, OptSwitchCtx optSwitchCtx)
 {
     switch (stmt->getType())
     {
     case AST::NodeType::Default:
     {
-        auto defaultStmt = std::dynamic_pointer_cast<AST::Default>(stmt);
-        auto [newCtx, newStmt, defaultId] = analyzeCaseOrDefault(std::nullopt, optSwitchCtx, "default", defaultStmt->getBody());
+        auto defaultStmt = static_cast<AST::Default *>(stmt);
+        auto [newCtx, newStmt, defaultId] = analyzeCaseOrDefault(nullptr, optSwitchCtx, "default", defaultStmt->getBody());
         return {
             newCtx,
-            std::make_shared<AST::Default>(newStmt, defaultId),
+            _arena.alloc<AST::Default>(newStmt, defaultId),
         };
     }
     case AST::NodeType::Case:
     {
-        auto caseStmt = std::dynamic_pointer_cast<AST::Case>(stmt);
+        auto caseStmt = static_cast<AST::Case *>(stmt);
 
         // Get integer value of this case
         if (caseStmt->getValue()->getType() != AST::NodeType::Constant)
             throw std::runtime_error("Non-constant value in case statement");
 
-        auto constNode = std::dynamic_pointer_cast<AST::Constant>(caseStmt->getValue())->getConst();
+        auto constNode = static_cast<AST::Constant *>(caseStmt->getValue())->getConst();
 
-        // if (auto constInt = Constants::getConstInt(*constNode))
-        //     key = constInt->val;
-        // else if (auto constLong = Constants::getConstLong(*constNode))
-        //     key = constLong->val;
-        // else
-        //     throw std::runtime_error("Internal error: Bad Constant type");
-
-        auto [newCtx, newStmt, caseId] = analyzeCaseOrDefault(std::make_optional(constNode), optSwitchCtx, "case", caseStmt->getBody());
+        auto [newCtx, newStmt, caseId] = analyzeCaseOrDefault(constNode, optSwitchCtx, "case", caseStmt->getBody());
         return {
             newCtx,
-            std::make_shared<AST::Case>(caseStmt->getValue(), newStmt, caseId),
+            _arena.alloc<AST::Case>(caseStmt->getValue(), newStmt, caseId),
         };
     }
     case AST::NodeType::Switch:
     {
-        auto switchStmt = std::dynamic_pointer_cast<AST::Switch>(stmt);
+        auto switchStmt = static_cast<AST::Switch *>(stmt);
 
         // Use fresh map when traversing the switch body
         auto switchType = switchStmt->getControl()->getDataType();
@@ -102,7 +93,7 @@ CollectSwitchCases::analyzeStatement(const std::shared_ptr<AST::Statement> &stmt
         // Do not pass the new case map to the caller
         return {
             optSwitchCtx,
-            std::make_shared<AST::Switch>(
+            _arena.alloc<AST::Switch>(
                 switchStmt->getControl(),
                 newBody,
                 std::make_optional(newCtx->second),
@@ -112,70 +103,70 @@ CollectSwitchCases::analyzeStatement(const std::shared_ptr<AST::Statement> &stmt
     // Just pass case map through to substatements
     case AST::NodeType::If:
     {
-        auto ifStmt = std::dynamic_pointer_cast<AST::If>(stmt);
+        auto ifStmt = static_cast<AST::If *>(stmt);
         auto [optSwichCtx1, newThenClause] = analyzeStatement(ifStmt->getThenClause(), optSwitchCtx);
 
         OptSwitchCtx optSwitchCtx2 = optSwichCtx1;
-        std::optional<std::shared_ptr<AST::Statement>> newElseClause = ifStmt->getOptElseClause();
+        AST::Statement *newElseClause = ifStmt->getElseClause();
 
-        if (newElseClause.has_value())
+        if (newElseClause != nullptr)
         {
-            auto [newCtx, newStmt] = analyzeStatement(newElseClause.value(), optSwitchCtx2);
+            auto [newCtx, newStmt] = analyzeStatement(newElseClause, optSwitchCtx2);
             optSwitchCtx2 = newCtx;
             newElseClause = newStmt;
         }
 
         return {
             optSwitchCtx2,
-            std::make_shared<AST::If>(ifStmt->getCondition(), newThenClause, newElseClause),
+            _arena.alloc<AST::If>(ifStmt->getCondition(), newThenClause, newElseClause),
         };
     }
     case AST::NodeType::Compound:
     {
-        auto [newCtx, newBlock] = analyzeBlock(std::dynamic_pointer_cast<AST::Compound>(stmt)->getBlock(), optSwitchCtx);
+        auto [newCtx, newBlock] = analyzeBlock(static_cast<AST::Compound *>(stmt)->getBlock(), optSwitchCtx);
         return {
             newCtx,
-            std::make_shared<AST::Compound>(newBlock),
+            _arena.alloc<AST::Compound>(newBlock),
         };
     }
     case AST::NodeType::While:
     {
-        auto whileStmt = std::dynamic_pointer_cast<AST::While>(stmt);
+        auto whileStmt = static_cast<AST::While *>(stmt);
         auto [newCaseMap, newBody] = analyzeStatement(whileStmt->getBody(), optSwitchCtx);
 
         return {
             newCaseMap,
-            std::make_shared<AST::While>(whileStmt->getCondition(), newBody, whileStmt->getId()),
+            _arena.alloc<AST::While>(whileStmt->getCondition(), newBody, whileStmt->getId()),
         };
     }
     case AST::NodeType::DoWhile:
     {
-        auto doWhileStmt = std::dynamic_pointer_cast<AST::DoWhile>(stmt);
+        auto doWhileStmt = static_cast<AST::DoWhile *>(stmt);
         auto [newCtx, newBody] = analyzeStatement(doWhileStmt->getBody(), optSwitchCtx);
 
         return {
             newCtx,
-            std::make_shared<AST::DoWhile>(newBody, doWhileStmt->getCondition(), doWhileStmt->getId()),
+            _arena.alloc<AST::DoWhile>(newBody, doWhileStmt->getCondition(), doWhileStmt->getId()),
         };
     }
     case AST::NodeType::For:
     {
-        auto forStmt = std::dynamic_pointer_cast<AST::For>(stmt);
+        auto forStmt = static_cast<AST::For *>(stmt);
         auto [newCtx, newBody] = analyzeStatement(forStmt->getBody(), optSwitchCtx);
 
         return {
             newCtx,
-            std::make_shared<AST::For>(forStmt->getInit(), forStmt->getOptCondition(), forStmt->getOptPost(), newBody, forStmt->getId()),
+            _arena.alloc<AST::For>(forStmt->getInit(), forStmt->getCondition(), forStmt->getPost(), newBody, forStmt->getId()),
         };
     }
     case AST::NodeType::LabeledStatement:
     {
-        auto labeledStmt = std::dynamic_pointer_cast<AST::LabeledStatement>(stmt);
+        auto labeledStmt = static_cast<AST::LabeledStatement *>(stmt);
         auto [newCtx, newStmt] = analyzeStatement(labeledStmt->getStatement(), optSwitchCtx);
 
         return {
             newCtx,
-            std::make_shared<AST::LabeledStatement>(labeledStmt->getLabel(), newStmt),
+            _arena.alloc<AST::LabeledStatement>(labeledStmt->getLabel(), newStmt),
         };
     }
     case AST::NodeType::Return:
@@ -193,8 +184,7 @@ CollectSwitchCases::analyzeStatement(const std::shared_ptr<AST::Statement> &stmt
     }
 }
 
-std::pair<OptSwitchCtx, std::shared_ptr<AST::BlockItem>>
-CollectSwitchCases::analyzeBlockItem(const std::shared_ptr<AST::BlockItem> &blkItem, OptSwitchCtx optSwitchCtx)
+std::pair<OptSwitchCtx, AST::BlockItem *> CollectSwitchCases::analyzeBlockItem(AST::BlockItem *blkItem, OptSwitchCtx optSwitchCtx)
 {
     switch (blkItem->getType())
     {
@@ -207,7 +197,7 @@ CollectSwitchCases::analyzeBlockItem(const std::shared_ptr<AST::BlockItem> &blkI
         };
     default:
     {
-        auto [newCtx, newStmt] = analyzeStatement(std::dynamic_pointer_cast<AST::Statement>(blkItem), optSwitchCtx);
+        auto [newCtx, newStmt] = analyzeStatement(static_cast<AST::Statement *>(blkItem), optSwitchCtx);
 
         return {
             newCtx,
@@ -217,13 +207,12 @@ CollectSwitchCases::analyzeBlockItem(const std::shared_ptr<AST::BlockItem> &blkI
     }
 }
 
-std::pair<OptSwitchCtx, AST::Block>
-CollectSwitchCases::analyzeBlock(const AST::Block &blk, OptSwitchCtx optSwitchCtx)
+std::pair<OptSwitchCtx, AST::Block> CollectSwitchCases::analyzeBlock(const AST::Block &blk, OptSwitchCtx optSwitchCtx)
 {
     auto newOptSwitchCtx = optSwitchCtx;
     AST::Block newBlock;
 
-    for (const auto &item : blk)
+    for (auto item : blk)
     {
         auto [updatedCtx, newBlockItem] = analyzeBlockItem(item, newOptSwitchCtx);
         newOptSwitchCtx = updatedCtx;
@@ -236,13 +225,13 @@ CollectSwitchCases::analyzeBlock(const AST::Block &blk, OptSwitchCtx optSwitchCt
     };
 }
 
-std::shared_ptr<AST::FunctionDeclaration>
-CollectSwitchCases::analyzeFunctionDeclaration(const std::shared_ptr<AST::FunctionDeclaration> &fnDecl)
+AST::FunctionDeclaration *CollectSwitchCases::analyzeFunctionDeclaration(AST::FunctionDeclaration *fnDecl)
 {
-    if (fnDecl->getOptBody().has_value())
+    if (fnDecl->getBody() != nullptr)
     {
-        auto [_, blk] = analyzeBlock(fnDecl->getOptBody().value(), std::nullopt);
-        return std::make_shared<AST::FunctionDeclaration>(fnDecl->getName(), fnDecl->getParams(), blk, fnDecl->getFunType(), fnDecl->getOptStorageClass());
+        auto [_, blk] = analyzeBlock(*fnDecl->getBody(), std::nullopt);
+        AST::Block *resolvedBody = _arena.alloc<AST::Block>(blk);
+        return _arena.alloc<AST::FunctionDeclaration>(fnDecl->getName(), fnDecl->getParams(), resolvedBody, fnDecl->getFunType(), fnDecl->getOptStorageClass());
     }
     else
     {
@@ -250,25 +239,23 @@ CollectSwitchCases::analyzeFunctionDeclaration(const std::shared_ptr<AST::Functi
     }
 }
 
-std::shared_ptr<AST::Declaration>
-CollectSwitchCases::analyzeDeclaration(const std::shared_ptr<AST::Declaration> &decl)
+AST::Declaration *CollectSwitchCases::analyzeDeclaration(AST::Declaration *decl)
 {
-    if (auto fnDecl = std::dynamic_pointer_cast<AST::FunctionDeclaration>(decl))
+    if (auto fnDecl = dynamic_cast<AST::FunctionDeclaration *>(decl))
         return analyzeFunctionDeclaration(fnDecl);
     else
         return decl;
 }
 
-std::shared_ptr<AST::Program>
-CollectSwitchCases::analyzeSwitches(const std::shared_ptr<AST::Program> &prog)
+AST::Program *CollectSwitchCases::analyzeSwitches(AST::Program *prog)
 {
-    std::vector<std::shared_ptr<AST::Declaration>> analyzedDecls;
+    std::vector<AST::Declaration *> analyzedDecls;
     analyzedDecls.reserve(prog->getDeclarations().size());
 
-    for (const auto &decl : prog->getDeclarations())
+    for (auto decl : prog->getDeclarations())
     {
         analyzedDecls.push_back(analyzeDeclaration(decl));
     }
 
-    return std::make_shared<AST::Program>(analyzedDecls);
+    return _arena.alloc<AST::Program>(analyzedDecls);
 }

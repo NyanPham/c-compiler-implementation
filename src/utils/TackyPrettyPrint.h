@@ -136,13 +136,13 @@ private:
         std::cout << getIndent() << "Program(\n";
         increaseIndent();
 
-        for (const auto &tl : program.getTopLevels())
+        for (const auto tl : program.getTopLevels())
         {
-            if (auto varDef = std::dynamic_pointer_cast<TACKY::StaticVariable>(tl))
+            if (auto varDef = dynamic_cast<TACKY::StaticVariable*>(tl))
             {
                 visitStaticVariable(*varDef);
             }
-            else if (auto funcDef = std::dynamic_pointer_cast<TACKY::Function>(tl))
+            else if (auto funcDef = dynamic_cast<TACKY::Function*>(tl))
             {
                 visitFunction(*funcDef);
             }
@@ -167,7 +167,7 @@ private:
 
         std::cout << getIndent() << "instructions=\n";
         increaseIndent();
-        for (const auto &instr : func.getInstructions())
+        for (const auto instr : func.getInstructions())
         {
             visit(*instr);
         }
@@ -212,9 +212,9 @@ private:
             std::cout << getIndent();
         std::cout << "Return(\n";
         increaseIndent();
-        if (ret.getOptValue().has_value() && ret.getOptValue().value())
+        if (ret.getValue() != nullptr)
         {
-            visit(*ret.getOptValue().value());
+            visit(*ret.getValue());
         }
         else
         {
@@ -487,9 +487,9 @@ private:
         std::cout << getIndent() << "],\n";
 
         std::cout << getIndent() << "dst=";
-        if (fnCall.getOptDst().has_value() && fnCall.getOptDst().value())
+        if (fnCall.getDst() != nullptr)
         {
-            visit(*fnCall.getOptDst().value(), false);
+            visit(*fnCall.getDst(), false);
         }
         else
         {

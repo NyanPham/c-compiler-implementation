@@ -216,13 +216,12 @@ namespace AST
         Union,
     };
 
-    using Block = std::vector<std::shared_ptr<BlockItem>>;
-    using CaseMap = std::map<std::optional<std::shared_ptr<Constants::Const>>, std::string, struct CaseMapComparator>;
+    using Block = std::vector<BlockItem *>;
 
     struct CaseMapComparator
     {
-        bool operator()(const std::optional<std::shared_ptr<Constants::Const>> &lhs,
-                        const std::optional<std::shared_ptr<Constants::Const>> &rhs) const
+        bool operator()(const std::shared_ptr<Constants::Const> &lhs,
+                        const std::shared_ptr<Constants::Const> &rhs) const
         {
             if (!lhs && !rhs)
                 return false;
@@ -231,8 +230,8 @@ namespace AST
             if (!rhs)
                 return false;
 
-            const auto &lhsVal = *lhs.value();
-            const auto &rhsVal = *rhs.value();
+            const auto &lhsVal = *lhs;
+            const auto &rhsVal = *rhs;
 
             if (Constants::isConstInt(lhsVal) && Constants::isConstInt(rhsVal))
             {
@@ -256,6 +255,8 @@ namespace AST
             }
         }
     };
+
+    using CaseMap = std::map<std::shared_ptr<Constants::Const>, std::string, CaseMapComparator>;
 
     class Node
     {
@@ -318,23 +319,23 @@ namespace AST
     class SingleInit : public Initializer
     {
     public:
-        SingleInit(std::shared_ptr<Expression> exp) : Initializer(NodeType::SingleInit), _exp{std::move(exp)} {}
+        SingleInit(Expression *exp) : Initializer(NodeType::SingleInit), _exp{exp} {}
 
-        auto &getExp() const { return _exp; }
+        Expression *getExp() const { return _exp; }
 
     private:
-        std::shared_ptr<Expression> _exp;
+        Expression *_exp;
     };
 
     class CompoundInit : public Initializer
     {
     public:
-        CompoundInit(std::vector<std::shared_ptr<Initializer>> inits) : Initializer(NodeType::CompoundInit), _inits{std::move(inits)} {}
+        CompoundInit(std::vector<Initializer *> inits) : Initializer(NodeType::CompoundInit), _inits{std::move(inits)} {}
 
-        auto &getInits() const { return _inits; }
+        const std::vector<Initializer *> &getInits() const { return _inits; }
 
     private:
-        std::vector<std::shared_ptr<Initializer>> _inits;
+        std::vector<Initializer *> _inits;
     };
 
     class Declaration : public BlockItem
@@ -347,19 +348,19 @@ namespace AST
     class VariableDeclaration : public Declaration
     {
     public:
-        VariableDeclaration(const std::string &name, std::optional<std::shared_ptr<Initializer>> init, const Types::DataType &varType, std::optional<StorageClass> storageClass = std::nullopt)
-            : Declaration(NodeType::VariableDeclaration), _name{std::move(name)}, _init{std::move(init)}, _varType{varType}, _storageClass{storageClass}
+        VariableDeclaration(const std::string &name, Initializer *init, const Types::DataType &varType, std::optional<StorageClass> storageClass = std::nullopt)
+            : Declaration(NodeType::VariableDeclaration), _name{name}, _init{init}, _varType{varType}, _storageClass{storageClass}
         {
         }
 
         const std::string &getName() const { return _name; }
-        const std::optional<std::shared_ptr<Initializer>> &getOptInit() const { return _init; }
+        Initializer *getInit() const { return _init; }
         const Types::DataType &getVarType() const { return _varType; }
         const std::optional<StorageClass> &getOptStorageClass() const { return _storageClass; }
 
     private:
         std::string _name;
-        std::optional<std::shared_ptr<Initializer>> _init;
+        Initializer *_init;
         Types::DataType _varType;
         std::optional<StorageClass> _storageClass;
     };
@@ -367,19 +368,19 @@ namespace AST
     class TypeDeclaration : public Declaration
     {
     public:
-        TypeDeclaration(Which structOrUnion, const std::string &tag, std::vector<std::shared_ptr<MemberDeclaration>> members)
+        TypeDeclaration(Which structOrUnion, const std::string &tag, std::vector<MemberDeclaration *> members)
             : Declaration(NodeType::TypeDeclaration), _structOrUnion{structOrUnion}, _tag{tag}, _members{std::move(members)}
         {
         }
 
-        auto &getStructOrUnion() const { return _structOrUnion; }
-        auto &getTag() const { return _tag; }
-        auto &getMembers() const { return _members; }
+        Which getStructOrUnion() const { return _structOrUnion; }
+        const std::string &getTag() const { return _tag; }
+        const std::vector<MemberDeclaration *> &getMembers() const { return _members; }
 
     private:
         Which _structOrUnion;
         std::string _tag;
-        std::vector<std::shared_ptr<MemberDeclaration>> _members;
+        std::vector<MemberDeclaration *> _members;
     };
 
     class MemberDeclaration : public Declaration
@@ -390,8 +391,8 @@ namespace AST
         {
         }
 
-        auto &getMemberName() const { return _memberName; }
-        auto &getMemberType() const { return _memberType; }
+        const std::string &getMemberName() const { return _memberName; }
+        const std::shared_ptr<Types::DataType> &getMemberType() const { return _memberType; }
 
     private:
         std::string _memberName;
@@ -402,7 +403,7 @@ namespace AST
     {
     public:
         Constant(std::shared_ptr<Constants::Const> c, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::Constant, dataType), _c{c} {}
+            : Expression(NodeType::Constant, dataType), _c{std::move(c)} {}
 
         const std::shared_ptr<Constants::Const> &getConst() const { return _c; }
 
@@ -416,7 +417,7 @@ namespace AST
         String(const std::string &str, std::optional<Types::DataType> dataType = std::nullopt)
             : Expression(NodeType::String, dataType), _str{str} {}
 
-        auto &getStr() const { return _str; }
+        const std::string &getStr() const { return _str; }
 
     private:
         std::string _str;
@@ -425,54 +426,54 @@ namespace AST
     class Cast : public Expression
     {
     public:
-        Cast(Types::DataType targetType, std::shared_ptr<Expression> exp, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::Cast, dataType), _targetType{targetType}, _exp{exp} {}
+        Cast(Types::DataType targetType, Expression *exp, std::optional<Types::DataType> dataType = std::nullopt)
+            : Expression(NodeType::Cast, dataType), _targetType{std::move(targetType)}, _exp{exp} {}
 
         const Types::DataType &getTargetType() const { return _targetType; }
-        const std::shared_ptr<Expression> &getExp() const { return _exp; }
+        Expression *getExp() const { return _exp; }
 
     private:
         Types::DataType _targetType;
-        std::shared_ptr<Expression> _exp;
+        Expression *_exp;
     };
 
     class Binary : public Expression
     {
     public:
-        Binary(BinaryOp op, std::shared_ptr<Expression> exp1, std::shared_ptr<Expression> exp2, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::Binary, dataType), _op{op}, _exp1{std::move(exp1)}, _exp2{std::move(exp2)} {}
+        Binary(BinaryOp op, Expression *exp1, Expression *exp2, std::optional<Types::DataType> dataType = std::nullopt)
+            : Expression(NodeType::Binary, dataType), _op{op}, _exp1{exp1}, _exp2{exp2} {}
 
         BinaryOp getOp() const { return _op; }
-        std::shared_ptr<Expression> getExp1() const { return _exp1; }
-        std::shared_ptr<Expression> getExp2() const { return _exp2; }
+        Expression *getExp1() const { return _exp1; }
+        Expression *getExp2() const { return _exp2; }
 
     private:
         BinaryOp _op;
-        std::shared_ptr<Expression> _exp1;
-        std::shared_ptr<Expression> _exp2;
+        Expression *_exp1;
+        Expression *_exp2;
     };
 
     class Unary : public Expression
     {
     public:
-        Unary(UnaryOp op, std::shared_ptr<Expression> exp, std::optional<Types::DataType> dataType = std::nullopt)
+        Unary(UnaryOp op, Expression *exp, std::optional<Types::DataType> dataType = std::nullopt)
             : Expression(NodeType::Unary, dataType), _op{op}, _exp{exp} {}
 
         UnaryOp getOp() const { return _op; }
-        std::shared_ptr<Expression> getExp() const { return _exp; }
+        Expression *getExp() const { return _exp; }
 
     private:
         UnaryOp _op;
-        std::shared_ptr<Expression> _exp;
+        Expression *_exp;
     };
 
     class Var : public Expression
     {
     public:
         Var(const std::string &name, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::Var, dataType), _name{std::move(name)} {}
+            : Expression(NodeType::Var, dataType), _name{name} {}
 
-        auto getName() const { return _name; }
+        const std::string &getName() const { return _name; }
 
     private:
         std::string _name;
@@ -481,132 +482,134 @@ namespace AST
     class Assignment : public Expression
     {
     public:
-        Assignment(std::shared_ptr<Expression> left, std::shared_ptr<Expression> right, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::Assignment, dataType), _left{std::move(left)}, _right{std::move(right)} {}
+        Assignment(Expression *left, Expression *right, std::optional<Types::DataType> dataType = std::nullopt)
+            : Expression(NodeType::Assignment, dataType), _left{left}, _right{right} {}
 
-        auto getLeftExp() const { return _left; }
-        auto getRightExp() const { return _right; }
+        Expression *getLeftExp() const { return _left; }
+        Expression *getRightExp() const { return _right; }
 
     private:
-        std::shared_ptr<Expression> _left;
-        std::shared_ptr<Expression> _right;
+        Expression *_left;
+        Expression *_right;
     };
 
     class CompoundAssignment : public Expression
     {
     public:
-        CompoundAssignment(BinaryOp op, const std::shared_ptr<Expression> &left, const std::shared_ptr<Expression> &right, std::optional<Types::DataType> resultType = std::nullopt, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::CompoundAssignment, dataType), _op{op}, _left{std::move(left)}, _right{std::move(right)}, _resultType{resultType} {}
+        CompoundAssignment(BinaryOp op, Expression *left, Expression *right, std::optional<Types::DataType> resultType = std::nullopt, std::optional<Types::DataType> dataType = std::nullopt)
+            : Expression(NodeType::CompoundAssignment, dataType), _op{op}, _left{left}, _right{right}, _resultType{std::move(resultType)} {}
 
-        auto getOp() const { return _op; }
-        auto getLeftExp() const { return _left; }
-        auto getRightExp() const { return _right; }
-        auto &getResultType() const { return _resultType; }
+        BinaryOp getOp() const { return _op; }
+        Expression *getLeftExp() const { return _left; }
+        Expression *getRightExp() const { return _right; }
+        const std::optional<Types::DataType> &getResultType() const { return _resultType; }
 
     private:
         BinaryOp _op;
-        std::shared_ptr<Expression> _left;
-        std::shared_ptr<Expression> _right;
+        Expression *_left;
+        Expression *_right;
         std::optional<Types::DataType> _resultType;
     };
 
     class PostfixIncr : public Expression
     {
     public:
-        PostfixIncr(std::shared_ptr<Expression> exp, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::PostfixIncr, dataType), _exp{std::move(exp)} {}
+        PostfixIncr(Expression *exp, std::optional<Types::DataType> dataType = std::nullopt)
+            : Expression(NodeType::PostfixIncr, dataType), _exp{exp} {}
 
-        auto getExp() const { return _exp; }
+        Expression *getExp() const { return _exp; }
 
     private:
-        std::shared_ptr<Expression> _exp;
+        Expression *_exp;
     };
 
     class PostfixDecr : public Expression
     {
     public:
-        PostfixDecr(std::shared_ptr<Expression> exp, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::PostfixDecr, dataType), _exp{std::move(exp)} {}
+        PostfixDecr(Expression *exp, std::optional<Types::DataType> dataType = std::nullopt)
+            : Expression(NodeType::PostfixDecr, dataType), _exp{exp} {}
 
-        auto getExp() const { return _exp; }
+        Expression *getExp() const { return _exp; }
 
     private:
-        std::shared_ptr<Expression> _exp;
+        Expression *_exp;
     };
 
     class Conditional : public Expression
     {
     public:
-        Conditional(std::shared_ptr<Expression> condition, std::shared_ptr<Expression> then, std::shared_ptr<Expression> elseExp, std::optional<Types::DataType> dataType = std::nullopt)
+        Conditional(Expression *condition, Expression *then, Expression *elseExp, std::optional<Types::DataType> dataType = std::nullopt)
             : Expression(NodeType::Conditional, dataType), _condition{condition}, _then{then}, _else{elseExp} {}
 
-        auto getCondition() const { return _condition; }
-        auto getThen() const { return _then; }
-        auto getElse() const { return _else; }
+        Expression *getCondition() const { return _condition; }
+        Expression *getThen() const { return _then; }
+        Expression *getElse() const { return _else; }
 
     private:
-        std::shared_ptr<Expression> _condition;
-        std::shared_ptr<Expression> _then;
-        std::shared_ptr<Expression> _else;
+        Expression *_condition;
+        Expression *_then;
+        Expression *_else;
     };
 
     class FunctionCall : public Expression
     {
     public:
-        FunctionCall(const std::string &fnName, std::vector<std::shared_ptr<Expression>> args, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::FunctionCall, dataType), _fnName{fnName}, _args{args} {}
+        FunctionCall(const std::string &fnName, std::vector<Expression *> args, std::optional<Types::DataType> dataType = std::nullopt)
+            : Expression(NodeType::FunctionCall, dataType), _fnName{fnName}, _args{std::move(args)} {}
 
         const std::string &getName() const { return _fnName; }
-        const std::vector<std::shared_ptr<Expression>> &getArgs() const { return _args; }
+        const std::vector<Expression *> &getArgs() const { return _args; }
 
     private:
         std::string _fnName;
-        std::vector<std::shared_ptr<Expression>> _args;
+        std::vector<Expression *> _args;
     };
 
     class Dereference : public Expression
     {
     public:
-        Dereference(const std::shared_ptr<Expression> &exp, std::optional<Types::DataType> dataType = std::nullopt)
+        Dereference(Expression *exp, std::optional<Types::DataType> dataType = std::nullopt)
             : Expression(NodeType::Dereference, dataType), _innerExp{exp} {}
-        auto getInnerExp() const { return _innerExp; }
+
+        Expression *getInnerExp() const { return _innerExp; }
 
     private:
-        std::shared_ptr<Expression> _innerExp;
+        Expression *_innerExp;
     };
 
     class AddrOf : public Expression
     {
     public:
-        AddrOf(const std::shared_ptr<Expression> &exp, std::optional<Types::DataType> dataType = std::nullopt)
+        AddrOf(Expression *exp, std::optional<Types::DataType> dataType = std::nullopt)
             : Expression(NodeType::AddrOf, dataType), _innerExp{exp} {}
-        auto getInnerExp() const { return _innerExp; }
+
+        Expression *getInnerExp() const { return _innerExp; }
 
     private:
-        std::shared_ptr<Expression> _innerExp;
+        Expression *_innerExp;
     };
 
     class Subscript : public Expression
     {
     public:
-        Subscript(const std::shared_ptr<Expression> &exp1, const std::shared_ptr<Expression> &exp2, std::optional<Types::DataType> dataType = std::nullopt)
+        Subscript(Expression *exp1, Expression *exp2, std::optional<Types::DataType> dataType = std::nullopt)
             : Expression(NodeType::Subscript, dataType), _exp1{exp1}, _exp2{exp2} {}
 
-        auto getExp1() const { return _exp1; }
-        auto getExp2() const { return _exp2; }
+        Expression *getExp1() const { return _exp1; }
+        Expression *getExp2() const { return _exp2; }
 
     private:
-        std::shared_ptr<Expression> _exp1;
-        std::shared_ptr<Expression> _exp2;
+        Expression *_exp1;
+        Expression *_exp2;
     };
 
     class SizeOfT : public Expression
     {
     public:
-        SizeOfT(const std::shared_ptr<Types::DataType> typeName, std::optional<Types::DataType> dataType = std::nullopt)
-            : Expression(NodeType::SizeOfT, dataType), _typeName{typeName} {}
+        SizeOfT(std::shared_ptr<Types::DataType> typeName, std::optional<Types::DataType> dataType = std::nullopt)
+            : Expression(NodeType::SizeOfT, dataType), _typeName{std::move(typeName)} {}
 
-        auto &getTypeName() const { return _typeName; }
+        const std::shared_ptr<Types::DataType> &getTypeName() const { return _typeName; }
 
     private:
         std::shared_ptr<Types::DataType> _typeName;
@@ -615,91 +618,93 @@ namespace AST
     class SizeOf : public Expression
     {
     public:
-        SizeOf(const std::shared_ptr<Expression> &innerExp, std::optional<Types::DataType> dataType = std::nullopt)
+        SizeOf(Expression *innerExp, std::optional<Types::DataType> dataType = std::nullopt)
             : Expression(NodeType::SizeOf, dataType), _innerExp{innerExp} {}
 
-        auto getInnerExp() const { return _innerExp; }
+        Expression *getInnerExp() const { return _innerExp; }
 
     private:
-        std::shared_ptr<Expression> _innerExp;
+        Expression *_innerExp;
     };
 
     class Dot : public Expression
     {
     public:
-        Dot(const std::shared_ptr<Expression> &strctOrUnion, const std::string &member, std::optional<Types::DataType> dataType = std::nullopt)
+        Dot(Expression *strctOrUnion, const std::string &member, std::optional<Types::DataType> dataType = std::nullopt)
             : Expression(NodeType::Dot, dataType), _strctOrUnion{strctOrUnion}, _member{member}
         {
         }
 
-        auto &getStructOrUnion() const { return _strctOrUnion; }
-        auto &getMember() const { return _member; }
+        Expression *getStructOrUnion() const { return _strctOrUnion; }
+        const std::string &getMember() const { return _member; }
 
     private:
-        std::shared_ptr<Expression> _strctOrUnion;
+        Expression *_strctOrUnion;
         std::string _member;
     };
 
     class Arrow : public Expression
     {
     public:
-        Arrow(const std::shared_ptr<Expression> &strctOrUnion, const std::string &member, std::optional<Types::DataType> dataType = std::nullopt)
+        Arrow(Expression *strctOrUnion, const std::string &member, std::optional<Types::DataType> dataType = std::nullopt)
             : Expression(NodeType::Arrow, dataType), _strctOrUnion{strctOrUnion}, _member{member}
         {
         }
 
-        auto &getStructOrUnion() const { return _strctOrUnion; }
-        auto &getMember() const { return _member; }
+        Expression *getStructOrUnion() const { return _strctOrUnion; }
+        const std::string &getMember() const { return _member; }
 
     private:
-        std::shared_ptr<Expression> _strctOrUnion;
+        Expression *_strctOrUnion;
         std::string _member;
     };
 
     class Return : public Statement
     {
     public:
-        Return(std::optional<std::shared_ptr<Expression>> value = std::nullopt)
+        Return(Expression *value = nullptr)
             : Statement(NodeType::Return), _value{value} {}
-        auto &getOptValue() const { return _value; }
+
+        Expression *getValue() const { return _value; }
 
     private:
-        std::optional<std::shared_ptr<Expression>> _value;
+        Expression *_value;
     };
 
     class ExpressionStmt : public Statement
     {
     public:
-        ExpressionStmt(std::shared_ptr<Expression> exp)
-            : Statement(NodeType::ExpressionStmt), _exp{std::move(exp)} {}
+        ExpressionStmt(Expression *exp)
+            : Statement(NodeType::ExpressionStmt), _exp{exp} {}
 
-        const std::shared_ptr<Expression> &getExp() const { return _exp; }
+        Expression *getExp() const { return _exp; }
 
     private:
-        std::shared_ptr<Expression> _exp;
+        Expression *_exp;
     };
 
     class If : public Statement
     {
     public:
-        If(std::shared_ptr<AST::Expression> condition, std::shared_ptr<AST::Statement> thenClause, std::optional<std::shared_ptr<AST::Statement>> elseClause)
+        If(Expression *condition, Statement *thenClause, Statement *elseClause = nullptr)
             : Statement(NodeType::If), _condition{condition}, _thenClause{thenClause}, _elseClause{elseClause} {}
 
-        auto getCondition() const { return _condition; }
-        auto getThenClause() const { return _thenClause; }
-        auto getOptElseClause() const { return _elseClause; }
+        Expression *getCondition() const { return _condition; }
+        Statement *getThenClause() const { return _thenClause; }
+        Statement *getElseClause() const { return _elseClause; }
 
     private:
-        std::shared_ptr<AST::Expression> _condition;
-        std::shared_ptr<AST::Statement> _thenClause;
-        std::optional<std::shared_ptr<AST::Statement>> _elseClause;
+        Expression *_condition;
+        Statement *_thenClause;
+        Statement *_elseClause;
     };
 
     class Compound : public Statement
     {
     public:
-        Compound(const Block &block) : Statement(NodeType::Compound), _block{std::move(block)} {}
-        auto getBlock() const { return _block; }
+        Compound(const Block &block) : Statement(NodeType::Compound), _block{block} {}
+
+        const Block &getBlock() const { return _block; }
 
     private:
         Block _block;
@@ -709,84 +714,84 @@ namespace AST
     {
     public:
         Break(const std::string &id)
-            : Statement(NodeType::Break), _id{std::move(id)} {}
+            : Statement(NodeType::Break), _id{id} {}
 
         const std::string &getId() const { return _id; }
 
     private:
-        const std::string _id;
+        std::string _id;
     };
 
     class Continue : public Statement
     {
     public:
         Continue(const std::string &id)
-            : Statement(NodeType::Continue), _id{std::move(id)} {}
+            : Statement(NodeType::Continue), _id{id} {}
 
         const std::string &getId() const { return _id; }
 
     private:
-        const std::string _id;
+        std::string _id;
     };
 
     class While : public Statement
     {
     public:
-        While(std::shared_ptr<Expression> condition, std::shared_ptr<Statement> body, const std::string &id)
+        While(Expression *condition, Statement *body, const std::string &id)
             : Statement(NodeType::While), _condition{condition}, _body{body}, _id{id} {}
 
-        const std::shared_ptr<Expression> &getCondition() const { return _condition; }
-        const std::shared_ptr<Statement> &getBody() const { return _body; }
+        Expression *getCondition() const { return _condition; }
+        Statement *getBody() const { return _body; }
         const std::string &getId() const { return _id; }
 
     private:
-        std::shared_ptr<Expression> _condition;
-        std::shared_ptr<Statement> _body;
+        Expression *_condition;
+        Statement *_body;
         std::string _id;
     };
 
     class DoWhile : public Statement
     {
     public:
-        DoWhile(std::shared_ptr<Statement> body, std::shared_ptr<Expression> condition, const std::string &id)
+        DoWhile(Statement *body, Expression *condition, const std::string &id)
             : Statement(NodeType::DoWhile), _body{body}, _condition{condition}, _id{id} {}
 
-        const std::shared_ptr<Statement> &getBody() const { return _body; }
-        const std::shared_ptr<Expression> &getCondition() const { return _condition; }
+        Statement *getBody() const { return _body; }
+        Expression *getCondition() const { return _condition; }
         const std::string &getId() const { return _id; }
 
     private:
-        std::shared_ptr<Statement> _body;
-        std::shared_ptr<Expression> _condition;
+        Statement *_body;
+        Expression *_condition;
         std::string _id;
     };
 
     class For : public Statement
     {
     public:
-        For(std::shared_ptr<ForInit> init,
-            std::optional<std::shared_ptr<Expression>> condition,
-            std::optional<std::shared_ptr<Expression>> post,
-            std::shared_ptr<Statement> body,
+        For(ForInit *init,
+            Expression *condition,
+            Expression *post,
+            Statement *body,
             std::string id)
-            : Statement(NodeType::For), _init{std::move(init)}, _condition{std::move(condition)}, _post{std::move(post)}, _body{std::move(body)}, _id{std::move(id)}
+            : Statement(NodeType::For), _init{init}, _condition{condition}, _post{post}, _body{body}, _id{std::move(id)}
         {
         }
 
-        bool hasCondition() { return _condition.has_value(); }
-        bool hasPost() { return _post.has_value(); }
+        bool hasCondition() const { return _condition != nullptr; }
+        bool hasPost() const { return _post != nullptr; }
 
-        auto &getInit() const { return _init; }
-        auto &getOptCondition() const { return _condition; }
-        auto &getOptPost() const { return _post; }
-        auto &getBody() const { return _body; }
-        auto &getId() const { return _id; }
+        ForInit *getInit() const { return _init; }
+        Expression *getCondition() const { return _condition; }
+        Expression *getPost() const { return _post; }
+        Statement *getBody() const { return _body; }
+        const std::string &getId() const { return _id; }
 
     private:
-        std::shared_ptr<ForInit> _init;
-        std::optional<std::shared_ptr<Expression>> _condition;
-        std::optional<std::shared_ptr<Expression>> _post;
-        std::shared_ptr<Statement> _body;
+        ForInit *_init;
+        Expression *_condition;
+        Expression *_post;
+        Statement *_body;
         std::string _id;
     };
 
@@ -794,20 +799,20 @@ namespace AST
     {
     public:
         Switch(
-            std::shared_ptr<Expression> control,
-            std::shared_ptr<Statement> body,
+            Expression *control,
+            Statement *body,
             std::optional<CaseMap> cases,
             std::string id)
-            : Statement(NodeType::Switch), _control{control}, _body{body}, _cases{cases}, _id{id} {}
+            : Statement(NodeType::Switch), _control{control}, _body{body}, _cases{std::move(cases)}, _id{std::move(id)} {}
 
-        const auto &getControl() const { return _control; }
-        const auto &getBody() const { return _body; }
+        Expression *getControl() const { return _control; }
+        Statement *getBody() const { return _body; }
         const std::optional<CaseMap> &getOptCases() const { return _cases; }
-        const auto &getId() const { return _id; }
+        const std::string &getId() const { return _id; }
 
     private:
-        std::shared_ptr<Expression> _control;
-        std::shared_ptr<Statement> _body;
+        Expression *_control;
+        Statement *_body;
         std::optional<CaseMap> _cases;
         std::string _id;
     };
@@ -816,20 +821,20 @@ namespace AST
     {
     public:
         Case(
-            std::shared_ptr<Expression> value,
-            std::shared_ptr<Statement> body,
+            Expression *value,
+            Statement *body,
             std::string id)
-            : Statement(NodeType::Case), _value{value}, _body{body}, _id{id}
+            : Statement(NodeType::Case), _value{value}, _body{body}, _id{std::move(id)}
         {
         }
 
-        const auto &getValue() const { return _value; }
-        const auto &getBody() const { return _body; }
-        const auto &getId() const { return _id; }
+        Expression *getValue() const { return _value; }
+        Statement *getBody() const { return _body; }
+        const std::string &getId() const { return _id; }
 
     private:
-        std::shared_ptr<Expression> _value;
-        std::shared_ptr<Statement> _body;
+        Expression *_value;
+        Statement *_body;
         std::string _id;
     };
 
@@ -837,17 +842,17 @@ namespace AST
     {
     public:
         Default(
-            std::shared_ptr<Statement> body,
+            Statement *body,
             std::string id)
-            : Statement(NodeType::Default), _body{body}, _id{id}
+            : Statement(NodeType::Default), _body{body}, _id{std::move(id)}
         {
         }
 
-        const auto &getBody() const { return _body; }
-        const auto &getId() const { return _id; }
+        Statement *getBody() const { return _body; }
+        const std::string &getId() const { return _id; }
 
     private:
-        std::shared_ptr<Statement> _body;
+        Statement *_body;
         std::string _id;
     };
 
@@ -860,27 +865,27 @@ namespace AST
     class LabeledStatement : public Statement
     {
     public:
-        LabeledStatement(const std::string &label, std::shared_ptr<AST::Statement> statement)
-            : Statement(NodeType::LabeledStatement), _label{std::move(label)}, _statement{statement}
+        LabeledStatement(const std::string &label, Statement *statement)
+            : Statement(NodeType::LabeledStatement), _label{label}, _statement{statement}
         {
         }
-        auto getLabel() const { return _label; }
-        auto getStatement() const { return _statement; }
+        const std::string &getLabel() const { return _label; }
+        Statement *getStatement() const { return _statement; }
 
     private:
         std::string _label;
-        std::shared_ptr<AST::Statement> _statement;
+        Statement *_statement;
     };
 
     class Goto : public Statement
     {
     public:
         Goto(const std::string &label)
-            : Statement(NodeType::Goto), _label{std::move(label)}
+            : Statement(NodeType::Goto), _label{label}
         {
         }
 
-        auto getLabel() const { return _label; }
+        const std::string &getLabel() const { return _label; }
 
     private:
         std::string _label;
@@ -889,47 +894,47 @@ namespace AST
     class InitDecl : public ForInit
     {
     public:
-        InitDecl(std::shared_ptr<VariableDeclaration> decl)
-            : ForInit(NodeType::InitDecl), _decl{std::move(decl)}
+        InitDecl(VariableDeclaration *decl)
+            : ForInit(NodeType::InitDecl), _decl{decl}
         {
         }
 
-        auto getDecl() const { return _decl; }
+        VariableDeclaration *getDecl() const { return _decl; }
 
     private:
-        std::shared_ptr<VariableDeclaration> _decl;
+        VariableDeclaration *_decl;
     };
 
     class InitExp : public ForInit
     {
     public:
-        InitExp(std::optional<std::shared_ptr<Expression>> exp)
-            : ForInit(NodeType::InitExp), _exp{std::move(exp)}
+        InitExp(Expression *exp = nullptr)
+            : ForInit(NodeType::InitExp), _exp{exp}
         {
         }
 
-        auto getOptExp() const { return _exp; }
+        Expression *getExp() const { return _exp; }
 
     private:
-        std::optional<std::shared_ptr<Expression>> _exp;
+        Expression *_exp;
     };
 
     class FunctionDeclaration : public Declaration
     {
     public:
-        FunctionDeclaration(const std::string &name, std::vector<std::string> params, std::optional<Block> body, const Types::DataType &funType, std::optional<StorageClass> storageClass = std::nullopt)
-            : Declaration(NodeType::FunctionDeclaration), _name{name}, _params{params}, _body{body}, _funType{funType}, _storageClass{storageClass} {}
+        FunctionDeclaration(const std::string &name, std::vector<std::string> params, Block *body, const Types::DataType &funType, std::optional<StorageClass> storageClass = std::nullopt)
+            : Declaration(NodeType::FunctionDeclaration), _name{name}, _params{std::move(params)}, _body{body}, _funType{funType}, _storageClass{storageClass} {}
 
         const std::string &getName() const { return _name; }
         const std::vector<std::string> &getParams() const { return _params; }
-        const std::optional<Block> &getOptBody() const { return _body; }
+        Block *getBody() const { return _body; }
         const Types::DataType &getFunType() const { return _funType; }
         const std::optional<StorageClass> &getOptStorageClass() const { return _storageClass; }
 
     private:
         std::string _name;
         std::vector<std::string> _params;
-        std::optional<Block> _body;
+        Block *_body;
         Types::DataType _funType;
         std::optional<StorageClass> _storageClass;
     };
@@ -937,13 +942,13 @@ namespace AST
     class Program : public Node
     {
     public:
-        Program(std::vector<std::shared_ptr<Declaration>> decls)
-            : Node(NodeType::Program), decls{decls} {}
+        Program(std::vector<Declaration *> decls)
+            : Node(NodeType::Program), decls{std::move(decls)} {}
 
-        const std::vector<std::shared_ptr<Declaration>> &getDeclarations() const { return decls; }
+        const std::vector<Declaration *> &getDeclarations() const { return decls; }
 
     private:
-        std::vector<std::shared_ptr<Declaration>> decls;
+        std::vector<Declaration *> decls;
     };
 }
 

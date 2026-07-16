@@ -14,14 +14,14 @@ BackwardDataflow::analyze<std::string, TACKY::Instruction>(
         const BackwardDataflow::Annotation<std::string, TACKY::Instruction> &)>,
     const cfg::Graph<std::monostate, TACKY::Instruction> &);
 
-// Instantiation for shared_ptr<Assembly::Operand> (used in RegAlloc/Liveness)
-template BackwardDataflow::AnnotatedGraph<std::shared_ptr<Assembly::Operand>, Assembly::Instruction>
-BackwardDataflow::analyze<std::shared_ptr<Assembly::Operand>, Assembly::Instruction>(
-    std::function<void(const cfg::Graph<BackwardDataflow::Annotation<std::shared_ptr<Assembly::Operand>, Assembly::Instruction>, Assembly::Instruction> &)>,
-    std::function<BackwardDataflow::Annotation<std::shared_ptr<Assembly::Operand>, Assembly::Instruction>(
-        const cfg::Graph<BackwardDataflow::Annotation<std::shared_ptr<Assembly::Operand>, Assembly::Instruction>, Assembly::Instruction> &,
-        const cfg::BasicBlock<BackwardDataflow::Annotation<std::shared_ptr<Assembly::Operand>, Assembly::Instruction>, Assembly::Instruction> &)>,
-    std::function<cfg::BasicBlock<BackwardDataflow::Annotation<std::shared_ptr<Assembly::Operand>, Assembly::Instruction>, Assembly::Instruction>(
-        const cfg::BasicBlock<BackwardDataflow::Annotation<std::shared_ptr<Assembly::Operand>, Assembly::Instruction>, Assembly::Instruction> &,
-        const BackwardDataflow::Annotation<std::shared_ptr<Assembly::Operand>, Assembly::Instruction> &)>,
+// Instantiation for Assembly::Operand* (used in RegAlloc/Liveness)
+template BackwardDataflow::AnnotatedGraph<Assembly::Operand *, Assembly::Instruction>
+BackwardDataflow::analyze<Assembly::Operand *, Assembly::Instruction>(
+    std::function<void(const cfg::Graph<BackwardDataflow::Annotation<Assembly::Operand *, Assembly::Instruction>, Assembly::Instruction> &)>,
+    std::function<BackwardDataflow::Annotation<Assembly::Operand *, Assembly::Instruction>(
+        const cfg::Graph<BackwardDataflow::Annotation<Assembly::Operand *, Assembly::Instruction>, Assembly::Instruction> &,
+        const cfg::BasicBlock<BackwardDataflow::Annotation<Assembly::Operand *, Assembly::Instruction>, Assembly::Instruction> &)>,
+    std::function<cfg::BasicBlock<BackwardDataflow::Annotation<Assembly::Operand *, Assembly::Instruction>, Assembly::Instruction>(
+        const cfg::BasicBlock<BackwardDataflow::Annotation<Assembly::Operand *, Assembly::Instruction>, Assembly::Instruction> &,
+        const BackwardDataflow::Annotation<Assembly::Operand *, Assembly::Instruction> &)>,
     const cfg::Graph<std::monostate, Assembly::Instruction> &);

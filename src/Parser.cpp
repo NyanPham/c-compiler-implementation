@@ -31,54 +31,54 @@ EBNF for a subset of C:
 <param> ::= { <type-specifier> }+ <declarator>
 <simple-declarator> ::= <identifier> | "(" <declarator> ")"
 <type-specifier> ::= "int" | "long" | "signed" | "unsigned" | "double" | "char" | "void"
-    | "struct" <identifier>
+                 | "struct" <identifier>
 <specifier> ::= <type-specifier> | "static" | "extern"
 <block> ::= "{" { <block-item> } "}"
 <block-item> ::= <statement> | <declaration>
 <for-init> ::= <variable-declaration> | [ <exp> ] ";"
 <statement> ::= "return" [ <exp> ] ";"
-            | <exp> ";"
-            | "if" "(" <exp> ")" <statement> [ "else" <statement> ]
-            | <block>
-            | "break" ";"
-            | "continue" ";"
-            | "while" "(" <exp> ")" <statement>
-            | "do" <statement> "while" "(" <exp> ")" ";"
-            | "for" "(" <for-init> [ <exp> ] ";" [ <exp> ] ")" <statement>
-            | ";"
-            | <identifier> ":" <statement>
-            | "goto" <identifier> ";"
-            | "switch" "(" <exp> ")" <statement>
-            | "case" <exp> ":" <statement>
-            | "default" ":" <statement>
+              | <exp> ";"
+              | "if" "(" <exp> ")" <statement> [ "else" <statement> ]
+              | <block>
+              | "break" ";"
+              | "continue" ";"
+              | "while" "(" <exp> ")" <statement>
+              | "do" <statement> "while" "(" <exp> ")" ";"
+              | "for" "(" <for-init> [ <exp> ] ";" [ <exp> ] ")" <statement>
+              | ";"
+              | <identifier> ":" <statement>
+              | "goto" <identifier> ";"
+              | "switch" "(" <exp> ")" <statement>
+              | "case" <exp> ":" <statement>
+              | "default" ":" <statement>
 <exp> ::= <cast-exp> | <exp> <binop> <exp> | <exp> "?" <exp> ":" <exp>
 <cast-exp> ::= "(" <type-name> ")" <cast-exp>
-    | <unary-exp>
+             | <unary-exp>
 <unary-exp> ::= <unop> <cast-exp>
-    | "sizeof" <unary-exp>
-    | "sizeof" "(" <type-name> ")"
-    | <postfix-exp>
+              | "sizeof" <unary-exp>
+              | "sizeof" "(" <type-name> ")"
+              | <postfix-exp>
 <type-name> ::= { <type-specifier> }+ [ <abstract-declarator> ]
 <postfix-exp> ::= <primary-exp> { <postfix-op> }
 <postfix-op> ::= "[" <exp> "]"
-    | "." <identifier>
-    | "->" <identifier>
+               | "." <identifier>
+               | "->" <identifier>
 <primary-exp> ::= <const>
-    | <identifier>
-    | "(" <exp> ")"
-    | { <string> }+
-    | <identifier> "(" [ <argument-list> ] ")"
+                | <identifier>
+                | "(" <exp> ")"
+                | { <string> }+
+                | <identifier> "(" [ <argument-list> ] ")"
 <argument-list> ::= <exp> { "," <exp> }
 <abstract-declarator> ::= "*" [ <abstract-declarator> ]
-    | <direct-abstract-declarator>
+                        | <direct-abstract-declarator>
 <direct-abstract-declarator> ::= "(" <abstract-declarator> ")" { "[" <const> "]" }
-    | { "[" <const> "]" }+<unop> ::= "-" | "~" | "!" | "++" | "--" | "*" | "&"
+                               | { "[" <const> "]" }+<unop> ::= "-" | "~" | "!" | "++" | "--" | "*" | "&"
 <binop> ::= "+" | "-" | "*" | "/" | "%"
-        | "&&" | "||"
-        | "==" | "!=" | "<" | "<="
-        | ">" | ">="
-        | "&" | "^" | "|" | "<<" | ">>"
-        | "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+          | "&&" | "||"
+          | "==" | "!=" | "<" | "<="
+          | ">" | ">="
+          | "&" | "^" | "|" | "<<" | ">>"
+          | "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
 <const> ::= <int> | <long> | <uint> | <ulong> | <double> | <char>
 <identifier> ::= ? An identifier token ?
 <string> ::= ? A string token ?
@@ -100,7 +100,6 @@ struct ArrayDeclarator;
 struct FunDeclarator;
 struct Param;
 
-using Declarator = std::variant<Ident, PointerDeclarator, ArrayDeclarator, FunDeclarator>;
 std::string declaratorToString(const Declarator &declarator);
 
 struct Param
@@ -163,7 +162,7 @@ std::string FunDeclarator::toString() const
     std::string result = "FunDeclarator(";
     result += "declarator: " + declaratorToString(*declarator);
     result += ", params: [";
-    for (int i = 0; i < params.size(); i++)
+    for (size_t i = 0; i < params.size(); i++)
     {
         result += params[i]->toString();
     }
@@ -205,8 +204,6 @@ struct OtherSpec
     Token tok; // this could be a type or storage class specifier
     OtherSpec(Token tok) : tok{tok} {}
 };
-
-using Specifier = std::variant<StructTag, UnionTag, OtherSpec>;
 
 /*
     Done Defining Specifiers
@@ -269,10 +266,10 @@ Parser::parseArrayDimensions()
     return dimensions;
 }
 
-std::vector<std::shared_ptr<AST::Initializer>>
+std::vector<AST::Initializer*>
 Parser::parseInitList()
 {
-    auto initList = std::vector<std::shared_ptr<AST::Initializer>>{};
+    auto initList = std::vector<AST::Initializer*>{};
 
     while (true)
     {
@@ -299,7 +296,7 @@ Parser::parseInitList()
     return initList;
 }
 
-std::shared_ptr<AST::Initializer>
+AST::Initializer*
 Parser::parseInitializer()
 {
     auto nextTok{peekToken()};
@@ -308,14 +305,14 @@ Parser::parseInitializer()
         takeToken();
         auto inits = parseInitList();
         expect(TokenType::CLOSE_BRACE);
-        return std::make_shared<AST::CompoundInit>(inits);
+        return _arena.alloc<AST::CompoundInit>(inits);
     }
     else
     {
         auto exp = parseExp();
         if (!exp)
             raiseError("an expression", "none");
-        return std::make_shared<AST::SingleInit>(exp);
+        return _arena.alloc<AST::SingleInit>(exp);
     }
 }
 
@@ -496,7 +493,7 @@ Parser::processDeclarator(const std::shared_ptr<Declarator> &decl, const std::sh
 }
 
 /*
-Abstract Declarator
+    Abstract Declarator
 */
 
 struct AbstractPointer;
@@ -504,6 +501,7 @@ struct AbstractArray;
 struct AbstractBase;
 
 using AbstractDeclarator = std::variant<AbstractPointer, AbstractArray, AbstractBase>;
+
 std::string abstractDeclaratorToString(const AbstractDeclarator &declarator);
 
 struct AbstractPointer
@@ -1040,7 +1038,7 @@ AST::BinaryOp Parser::parseBinop()
     }
 }
 
-std::shared_ptr<AST::Constant> Parser::parseConstant()
+AST::Constant* Parser::parseConstant()
 {
     constexpr int64_t MAX_INT64 = std::numeric_limits<int64_t>::max();
     constexpr int32_t MAX_INT32 = std::numeric_limits<int32_t>::max();
@@ -1060,7 +1058,7 @@ std::shared_ptr<AST::Constant> Parser::parseConstant()
     {
         auto sPrime = unescape(std::get<std::string>(token.getValue()));
         if (sPrime.size() == 1)
-            return std::make_shared<AST::Constant>(
+            return _arena.alloc<AST::Constant>(
                 std::make_shared<Constants::Const>(Constants::makeConstInt(static_cast<uint8_t>(sPrime[0]))));
         else
             throw std::runtime_error("Internal error: Character token contains multiple characters, lexer should have rejected this");
@@ -1070,7 +1068,7 @@ std::shared_ptr<AST::Constant> Parser::parseConstant()
     {
         long double value = std::get<long double>(token.getValue());
 
-        return std::make_shared<AST::Constant>(
+        return _arena.alloc<AST::Constant>(
             std::make_shared<Constants::Const>(Constants::makeConstDouble(value)));
     }
 
@@ -1089,18 +1087,18 @@ std::shared_ptr<AST::Constant> Parser::parseConstant()
             {
                 if (value <= static_cast<uint64_t>(MAX_INT32))
                 {
-                    return std::make_shared<AST::Constant>(
+                    return _arena.alloc<AST::Constant>(
                         std::make_shared<Constants::Const>(Constants::makeConstInt(static_cast<int32_t>(value))));
                 }
                 else
                 {
-                    return std::make_shared<AST::Constant>(
+                    return _arena.alloc<AST::Constant>(
                         std::make_shared<Constants::Const>(Constants::makeConstLong(static_cast<int64_t>(value))));
                 }
             }
             else
             {
-                return std::make_shared<AST::Constant>(
+                return _arena.alloc<AST::Constant>(
                     std::make_shared<Constants::Const>(Constants::makeConstLong(static_cast<int64_t>(value))));
             }
         }
@@ -1116,18 +1114,18 @@ std::shared_ptr<AST::Constant> Parser::parseConstant()
             {
                 if (value <= static_cast<uint64_t>(MAX_UINT32))
                 {
-                    return std::make_shared<AST::Constant>(
+                    return _arena.alloc<AST::Constant>(
                         std::make_shared<Constants::Const>(Constants::makeConstUInt(static_cast<uint32_t>(value))));
                 }
                 else
                 {
-                    return std::make_shared<AST::Constant>(
+                    return _arena.alloc<AST::Constant>(
                         std::make_shared<Constants::Const>(Constants::makeConstULong(value)));
                 }
             }
             else
             {
-                return std::make_shared<AST::Constant>(
+                return _arena.alloc<AST::Constant>(
                     std::make_shared<Constants::Const>(Constants::makeConstULong(value)));
             }
         }
@@ -1367,26 +1365,25 @@ Parser::parseTypeAndStorageClass(const std::vector<Specifier> &specifierList)
     return {type, storageClass};
 }
 
-std::optional<std::shared_ptr<AST::Expression>>
-Parser::parseOptionalExp(TokenType delim)
+AST::Expression* Parser::parseOptionalExp(TokenType delim)
 {
     auto nextToken{peekToken()};
 
     if (nextToken.has_value() && nextToken->getType() == delim)
     {
         takeToken();
-        return std::nullopt;
+        return nullptr;
     }
     else
     {
         auto exp{parseExp(0)};
         expect(delim);
 
-        return std::make_optional(exp);
+        return exp;
     }
 }
 
-std::shared_ptr<AST::Switch> Parser::parseSwitchStatement()
+AST::Switch* Parser::parseSwitchStatement()
 {
     expect(TokenType::KEYWORD_SWITCH);
     expect(TokenType::OPEN_PAREN);
@@ -1394,29 +1391,29 @@ std::shared_ptr<AST::Switch> Parser::parseSwitchStatement()
     expect(TokenType::CLOSE_PAREN);
     auto body{parseStatement()};
 
-    return std::make_shared<AST::Switch>(control, body, std::optional<AST::CaseMap>(), "");
+    return _arena.alloc<AST::Switch>(control, body, std::nullopt, "");
 }
 
-std::shared_ptr<AST::Case> Parser::parseCaseStatement()
+AST::Case* Parser::parseCaseStatement()
 {
     expect(TokenType::KEYWORD_CASE);
     auto caseVal{parseExp(0)};
     expect(TokenType::COLON);
     auto body{parseStatement()};
 
-    return std::make_shared<AST::Case>(caseVal, body, "");
+    return _arena.alloc<AST::Case>(caseVal, body, "");
 }
 
-std::shared_ptr<AST::Default> Parser::parseDefaultStatement()
+AST::Default* Parser::parseDefaultStatement()
 {
     expect(TokenType::KEYWORD_DEFAULT);
     expect(TokenType::COLON);
     auto body{parseStatement()};
 
-    return std::make_shared<AST::Default>(body, "");
+    return _arena.alloc<AST::Default>(body, "");
 }
 
-std::shared_ptr<AST::ForInit> Parser::parseForInit()
+AST::ForInit* Parser::parseForInit()
 {
     auto nextToken{peekToken()};
 
@@ -1427,15 +1424,15 @@ std::shared_ptr<AST::ForInit> Parser::parseForInit()
 
     if (isSpecifier(nextToken.value()))
     {
-        return std::make_shared<AST::InitDecl>(parseVariableDeclaration());
+        return _arena.alloc<AST::InitDecl>(parseVariableDeclaration());
     }
     else
     {
-        return std::make_shared<AST::InitExp>(parseOptionalExp(TokenType::SEMICOLON));
+        return _arena.alloc<AST::InitExp>(parseOptionalExp(TokenType::SEMICOLON));
     }
 }
 
-std::shared_ptr<AST::While> Parser::parseWhileLoop()
+AST::While* Parser::parseWhileLoop()
 {
     expect(TokenType::KEYWORD_WHILE);
     expect(TokenType::OPEN_PAREN);
@@ -1443,10 +1440,10 @@ std::shared_ptr<AST::While> Parser::parseWhileLoop()
     expect(TokenType::CLOSE_PAREN);
     auto body{parseStatement()};
 
-    return std::make_shared<AST::While>(condition, body, "");
+    return _arena.alloc<AST::While>(condition, body, "");
 }
 
-std::shared_ptr<AST::DoWhile> Parser::parseDoLoop()
+AST::DoWhile* Parser::parseDoLoop()
 {
     expect(TokenType::KEYWORD_DO);
     auto body{parseStatement()};
@@ -1456,10 +1453,10 @@ std::shared_ptr<AST::DoWhile> Parser::parseDoLoop()
     expect(TokenType::CLOSE_PAREN);
     expect(TokenType::SEMICOLON);
 
-    return std::make_shared<AST::DoWhile>(body, condition, "");
+    return _arena.alloc<AST::DoWhile>(body, condition, "");
 }
 
-std::shared_ptr<AST::For> Parser::parseForLoop()
+AST::For* Parser::parseForLoop()
 {
     expect(TokenType::KEYWORD_FOR);
     expect(TokenType::OPEN_PAREN);
@@ -1468,10 +1465,10 @@ std::shared_ptr<AST::For> Parser::parseForLoop()
     auto post{parseOptionalExp(TokenType::CLOSE_PAREN)};
     auto body{parseStatement()};
 
-    return std::make_shared<AST::For>(init, condition, post, body, "");
+    return _arena.alloc<AST::For>(init, condition, post, body, "");
 }
 
-std::shared_ptr<AST::Expression> Parser::parseConditionMiddle()
+AST::Expression* Parser::parseConditionMiddle()
 {
     expect(TokenType::QUESTION_MARK);
     auto exp = parseExp(0);
@@ -1480,7 +1477,7 @@ std::shared_ptr<AST::Expression> Parser::parseConditionMiddle()
     return exp;
 }
 
-std::shared_ptr<AST::Expression> Parser::parsePostfixHelper(std::shared_ptr<AST::Expression> primaryExp)
+AST::Expression* Parser::parsePostfixHelper(AST::Expression* primaryExp)
 {
     auto nextToken{peekToken()};
 
@@ -1489,13 +1486,13 @@ std::shared_ptr<AST::Expression> Parser::parsePostfixHelper(std::shared_ptr<AST:
     case TokenType::DOUBLE_HYPHEN:
     {
         takeToken();
-        auto decrExp{std::make_shared<AST::PostfixDecr>(primaryExp)};
+        auto decrExp{_arena.alloc<AST::PostfixDecr>(primaryExp)};
         return parsePostfixHelper(decrExp);
     }
     case TokenType::DOUBLE_PLUS:
     {
         takeToken();
-        auto incrExp{std::make_shared<AST::PostfixIncr>(primaryExp)};
+        auto incrExp{_arena.alloc<AST::PostfixIncr>(primaryExp)};
         return parsePostfixHelper(incrExp);
     }
     case TokenType::OPEN_BRACKET:
@@ -1503,21 +1500,21 @@ std::shared_ptr<AST::Expression> Parser::parsePostfixHelper(std::shared_ptr<AST:
         takeToken();
         auto index{parseExp(0)};
         expect(TokenType::CLOSE_BRACKET);
-        auto subscriptExp = std::make_shared<AST::Subscript>(primaryExp, index);
+        auto subscriptExp = _arena.alloc<AST::Subscript>(primaryExp, index);
         return parsePostfixHelper(subscriptExp);
     }
     case TokenType::DOT:
     {
         takeToken();
         auto member{parseIdentifier()};
-        auto memberExp = std::make_shared<AST::Dot>(primaryExp, member);
+        auto memberExp = _arena.alloc<AST::Dot>(primaryExp, member);
         return parsePostfixHelper(memberExp);
     }
     case TokenType::ARROW:
     {
         takeToken();
         auto member{parseIdentifier()};
-        auto arrowExp = std::make_shared<AST::Arrow>(primaryExp, member);
+        auto arrowExp = _arena.alloc<AST::Arrow>(primaryExp, member);
         return parsePostfixHelper(arrowExp);
     }
     default:
@@ -1525,13 +1522,13 @@ std::shared_ptr<AST::Expression> Parser::parsePostfixHelper(std::shared_ptr<AST:
     }
 }
 
-std::shared_ptr<AST::Expression> Parser::parsePostfixExp()
+AST::Expression* Parser::parsePostfixExp()
 {
     auto primaryExp{parsePrimaryExp()};
     return parsePostfixHelper(primaryExp);
 }
 
-std::shared_ptr<AST::Expression> Parser::parsePrimaryExp()
+AST::Expression* Parser::parsePrimaryExp()
 {
     auto nextToken{peekToken()};
 
@@ -1567,24 +1564,24 @@ std::shared_ptr<AST::Expression> Parser::parsePrimaryExp()
         if (nextToken->getType() == TokenType::OPEN_PAREN)
         {
             auto args{parseOptionalArgList()};
-            return std::make_shared<AST::FunctionCall>(id, args);
+            return _arena.alloc<AST::FunctionCall>(id, args);
         }
         else
         {
-            return std::make_shared<AST::Var>(id);
+            return _arena.alloc<AST::Var>(id);
         }
     }
 
     case TokenType::STRING_LITERAL:
     {
         auto strExp{parseStringLiteral()};
-        return std::make_shared<AST::String>(strExp);
+        return _arena.alloc<AST::String>(strExp);
     }
 
     case TokenType::OPEN_PAREN:
     {
         takeToken();
-        std::shared_ptr<AST::Expression> innerExp{parseExp(0)};
+        AST::Expression* innerExp{parseExp(0)};
         expect(TokenType::CLOSE_PAREN);
 
         return innerExp;
@@ -1595,7 +1592,7 @@ std::shared_ptr<AST::Expression> Parser::parsePrimaryExp()
     }
 }
 
-std::shared_ptr<AST::Expression>
+AST::Expression*
 Parser::parseCastExp()
 {
     auto nextToks{peekTokens(2)};
@@ -1607,13 +1604,13 @@ Parser::parseCastExp()
         auto targetType{parseTypeName()};
         expect(TokenType::CLOSE_PAREN);
         auto innerExp{parseCastExp()};
-        return std::make_shared<AST::Cast>(targetType, innerExp);
+        return _arena.alloc<AST::Cast>(targetType, innerExp);
     }
 
     return parseUnaryExp();
 }
 
-std::shared_ptr<AST::Expression>
+AST::Expression*
 Parser::parseUnaryExp()
 {
     auto nextTokens{peekTokens(3)};
@@ -1632,23 +1629,23 @@ Parser::parseUnaryExp()
     case TokenType::DOUBLE_HYPHEN:
     {
         AST::UnaryOp op{parseUnop()};
-        std::shared_ptr<AST::Expression> innerExp{parseCastExp()};
+        AST::Expression* innerExp{parseCastExp()};
 
-        return std::make_shared<AST::Unary>(op, innerExp);
+        return _arena.alloc<AST::Unary>(op, innerExp);
     }
     case TokenType::STAR:
     {
         takeToken();
         auto innerExp{parseCastExp()};
 
-        return std::make_shared<AST::Dereference>(innerExp);
+        return _arena.alloc<AST::Dereference>(innerExp);
     }
     case TokenType::AMPERSAND:
     {
         takeToken();
         auto innerExp{parseCastExp()};
 
-        return std::make_shared<AST::AddrOf>(innerExp);
+        return _arena.alloc<AST::AddrOf>(innerExp);
     }
     case TokenType::KEYWORD_SIZEOF:
     {
@@ -1659,14 +1656,14 @@ Parser::parseUnaryExp()
             takeToken();
             auto targetType{parseTypeName()};
             expect(TokenType::CLOSE_PAREN);
-            return std::make_shared<AST::SizeOfT>(std::make_shared<Types::DataType>(targetType));
+            return _arena.alloc<AST::SizeOfT>(std::make_shared<Types::DataType>(targetType));
         }
         else
         {
             // size of an expression
             takeToken();
             auto innerExp{parseUnaryExp()};
-            return std::make_shared<AST::SizeOf>(innerExp);
+            return _arena.alloc<AST::SizeOf>(innerExp);
         }
     }
     default:
@@ -1674,7 +1671,7 @@ Parser::parseUnaryExp()
     }
 }
 
-std::shared_ptr<AST::Expression> Parser::parseExp(int minPrec)
+AST::Expression* Parser::parseExp(int minPrec)
 {
     auto left{parseCastExp()};
     auto nextToken{peekToken()};
@@ -1688,24 +1685,24 @@ std::shared_ptr<AST::Expression> Parser::parseExp(int minPrec)
             auto op{getCompoundOperator(nextToken)};
             if (!op.has_value())
             {
-                left = std::make_shared<AST::Assignment>(left, right);
+                left = _arena.alloc<AST::Assignment>(left, right);
             }
             else
             {
-                left = std::make_shared<AST::CompoundAssignment>(op.value(), left, right);
+                left = _arena.alloc<AST::CompoundAssignment>(op.value(), left, right);
             }
         }
         else if (nextToken->getType() == TokenType::QUESTION_MARK)
         {
             auto middle = parseConditionMiddle();
             auto right = parseExp(getPrecedence(nextToken->getType()));
-            left = std::make_shared<AST::Conditional>(left, middle, right);
+            left = _arena.alloc<AST::Conditional>(left, middle, right);
         }
         else
         {
             auto binOp{parseBinop()};
             auto right{parseExp(getPrecedence(nextToken->getType()) + 1)};
-            left = std::make_shared<AST::Binary>(binOp, left, right);
+            left = _arena.alloc<AST::Binary>(binOp, left, right);
         }
 
         nextToken = peekToken();
@@ -1730,7 +1727,7 @@ AST::Block Parser::parseBlock()
     return block;
 }
 
-std::shared_ptr<AST::Statement> Parser::parseStatement()
+AST::Statement* Parser::parseStatement()
 {
     std::vector<std::optional<Token>> nextTokens{peekTokens(2)};
 
@@ -1741,7 +1738,7 @@ std::shared_ptr<AST::Statement> Parser::parseStatement()
         takeToken();
         auto retVal{parseOptionalExp(TokenType::SEMICOLON)};
 
-        return std::make_shared<AST::Return>(retVal);
+        return _arena.alloc<AST::Return>(retVal);
     }
     case TokenType::KEYWORD_IF:
     {
@@ -1750,19 +1747,19 @@ std::shared_ptr<AST::Statement> Parser::parseStatement()
         auto condition = parseExp(0);
         expect(TokenType::CLOSE_PAREN);
         auto thenClause = parseStatement();
-        std::optional<std::shared_ptr<AST::Statement>> elseClause = std::nullopt;
+        AST::Statement* elseClause = nullptr;
 
         if (peekToken()->getType() == TokenType::KEYWORD_ELSE)
         {
             takeToken();
-            elseClause = std::make_optional(parseStatement());
+            elseClause = parseStatement();
         }
 
-        return std::make_shared<AST::If>(condition, thenClause, elseClause);
+        return _arena.alloc<AST::If>(condition, thenClause, elseClause);
     }
     case TokenType::OPEN_BRACE:
     {
-        return std::make_shared<AST::Compound>(parseBlock());
+        return _arena.alloc<AST::Compound>(parseBlock());
     }
     case TokenType::KEYWORD_GOTO:
     {
@@ -1770,7 +1767,7 @@ std::shared_ptr<AST::Statement> Parser::parseStatement()
         auto label{parseIdentifier()};
         expect(TokenType::SEMICOLON);
 
-        return std::make_shared<AST::Goto>(label);
+        return _arena.alloc<AST::Goto>(label);
     }
 
     case TokenType::IDENTIFIER:
@@ -1781,27 +1778,27 @@ std::shared_ptr<AST::Statement> Parser::parseStatement()
             takeToken();                   // Take the colon
 
             auto stmt{parseStatement()};
-            return std::make_shared<AST::LabeledStatement>(label, stmt);
+            return _arena.alloc<AST::LabeledStatement>(label, stmt);
         }
         else
         {
             auto innerExp{parseExp(0)};
             expect(TokenType::SEMICOLON);
 
-            return std::make_shared<AST::ExpressionStmt>(innerExp);
+            return _arena.alloc<AST::ExpressionStmt>(innerExp);
         }
     }
     case TokenType::KEYWORD_BREAK:
     {
         takeToken();
         expect(TokenType::SEMICOLON);
-        return std::make_shared<AST::Break>("");
+        return _arena.alloc<AST::Break>("");
     }
     case TokenType::KEYWORD_CONTINUE:
     {
         takeToken();
         expect(TokenType::SEMICOLON);
-        return std::make_shared<AST::Continue>("");
+        return _arena.alloc<AST::Continue>("");
     }
     case TokenType::KEYWORD_WHILE:
     {
@@ -1830,33 +1827,33 @@ std::shared_ptr<AST::Statement> Parser::parseStatement()
     default:
         // For Expression and Null statement
         auto optExp{parseOptionalExp(TokenType::SEMICOLON)};
-        if (!optExp.has_value())
+        if (!optExp)
         {
-            return std::make_shared<AST::Null>();
+            return _arena.alloc<AST::Null>();
         }
         else
         {
-            return std::make_shared<AST::ExpressionStmt>(optExp.value());
+            return _arena.alloc<AST::ExpressionStmt>(optExp);
         }
     }
 }
 
-std::vector<std::shared_ptr<AST::Expression>> Parser::parseOptionalArgList()
+std::vector<AST::Expression*> Parser::parseOptionalArgList()
 {
     expect(TokenType::OPEN_PAREN);
 
-    std::vector<std::shared_ptr<AST::Expression>> args{
+    std::vector<AST::Expression*> args{
         peekToken().has_value() && peekToken()->getType() == TokenType::CLOSE_PAREN
-            ? std::vector<std::shared_ptr<AST::Expression>>()
+            ? std::vector<AST::Expression*>()
             : parseArgList()};
 
     expect(TokenType::CLOSE_PAREN);
     return args;
 }
 
-std::vector<std::shared_ptr<AST::Expression>> Parser::parseArgList()
+std::vector<AST::Expression*> Parser::parseArgList()
 {
-    std::vector<std::shared_ptr<AST::Expression>> args{};
+    std::vector<AST::Expression*> args{};
     auto nextToken{peekToken()};
 
     while (nextToken.has_value())
@@ -1877,7 +1874,7 @@ std::vector<std::shared_ptr<AST::Expression>> Parser::parseArgList()
     return args;
 }
 
-std::shared_ptr<AST::TypeDeclaration>
+AST::TypeDeclaration*
 Parser::parseTypeDeclaration()
 {
     auto structOrUnionKw = takeToken();
@@ -1887,7 +1884,7 @@ Parser::parseTypeDeclaration()
     if (!nextTok.has_value() || !structOrUnionKw.has_value())
         throw std::runtime_error("Internal error: Invalid type declaration");
 
-    std::vector<std::shared_ptr<AST::MemberDeclaration>> members{};
+    std::vector<AST::MemberDeclaration*> members{};
     if (nextTok->getType() == TokenType::SEMICOLON)
     {
         members = {};
@@ -1911,15 +1908,15 @@ Parser::parseTypeDeclaration()
     else
         throw std::runtime_error("Internal error: shouldn't have called parse_structure_declaration here");
 
-    return std::make_shared<AST::TypeDeclaration>(structOrUnion, tag, members);
+    return _arena.alloc<AST::TypeDeclaration>(structOrUnion, tag, members);
 }
 
 // parse a non-empty member list
-std::vector<std::shared_ptr<AST::MemberDeclaration>>
+std::vector<AST::MemberDeclaration*>
 Parser::parseMemberList()
 {
     auto m = parseMember();
-    std::vector<std::shared_ptr<AST::MemberDeclaration>> members{m};
+    std::vector<AST::MemberDeclaration*> members{m};
 
     auto nextToken{peekToken()};
     while (nextToken.has_value() && nextToken->getType() != TokenType::CLOSE_BRACE)
@@ -1930,7 +1927,7 @@ Parser::parseMemberList()
     return members;
 }
 
-std::shared_ptr<AST::MemberDeclaration>
+AST::MemberDeclaration*
 Parser::parseMember()
 {
     auto specifiers{parseTypeSpecifierList()};
@@ -1945,11 +1942,11 @@ Parser::parseMember()
         expect(TokenType::SEMICOLON);
         auto [memberName, member_type, _] = processDeclarator(memberDecl, std::make_shared<Types::DataType>(t));
 
-        return std::make_shared<AST::MemberDeclaration>(memberName, member_type);
+        return _arena.alloc<AST::MemberDeclaration>(memberName, member_type);
     }
 }
 
-std::shared_ptr<AST::FunctionDeclaration>
+AST::FunctionDeclaration*
 Parser::finishParsingFunctionDeclaration(const std::string &name, const Types::DataType &funType, std::vector<std::string> params, std::optional<AST::StorageClass> storageClass)
 {
     auto nextToken{peekToken()};
@@ -1957,18 +1954,18 @@ Parser::finishParsingFunctionDeclaration(const std::string &name, const Types::D
     if (!nextToken.has_value())
         raiseError("a function body or semicolon", "empty token");
 
-    std::optional<AST::Block> body{std::nullopt};
+    AST::Block* body = nullptr;
 
     switch (nextToken->getType())
     {
     case TokenType::OPEN_BRACE:
     {
-        body = std::make_optional(parseBlock());
+        body = _arena.alloc<AST::Block>(parseBlock());
         break;
     }
     case TokenType::SEMICOLON:
     {
-        body = std::nullopt;
+        body = nullptr;
         takeToken();
         break;
     }
@@ -1976,10 +1973,10 @@ Parser::finishParsingFunctionDeclaration(const std::string &name, const Types::D
         raiseError("a function body or semicolon", "invalid token");
     }
 
-    return std::make_shared<AST::FunctionDeclaration>(name, params, body, funType, storageClass);
+    return _arena.alloc<AST::FunctionDeclaration>(name, params, body, funType, storageClass);
 }
 
-std::shared_ptr<AST::VariableDeclaration> Parser::finishParsingVariableDeclaration(const std::string &name, const Types::DataType &varType, std::optional<AST::StorageClass> storageClass)
+AST::VariableDeclaration* Parser::finishParsingVariableDeclaration(const std::string &name, const Types::DataType &varType, std::optional<AST::StorageClass> storageClass)
 {
     auto nextToken{takeToken()};
     if (!nextToken.has_value())
@@ -1988,13 +1985,13 @@ std::shared_ptr<AST::VariableDeclaration> Parser::finishParsingVariableDeclarati
     switch (nextToken->getType())
     {
     case TokenType::SEMICOLON:
-        return std::make_shared<AST::VariableDeclaration>(name, std::nullopt, varType, storageClass);
+        return _arena.alloc<AST::VariableDeclaration>(name, nullptr, varType, storageClass);
     case TokenType::EQUAL_SIGN:
     {
         auto init = parseInitializer();
         expect(TokenType::SEMICOLON);
 
-        return std::make_shared<AST::VariableDeclaration>(name, std::make_optional(init), varType, storageClass);
+        return _arena.alloc<AST::VariableDeclaration>(name, init, varType, storageClass);
     }
     default:
         raiseError("an initializer or semicolon", tokenTypeToString(nextToken->getType()));
@@ -2003,29 +2000,29 @@ std::shared_ptr<AST::VariableDeclaration> Parser::finishParsingVariableDeclarati
     return nullptr;
 }
 
-std::shared_ptr<AST::VariableDeclaration> Parser::parseVariableDeclaration()
+AST::VariableDeclaration* Parser::parseVariableDeclaration()
 {
     auto decl{parseDeclaration()};
     if (decl->getType() == AST::NodeType::VariableDeclaration)
     {
-        return std::dynamic_pointer_cast<AST::VariableDeclaration>(decl);
+        return static_cast<AST::VariableDeclaration*>(decl);
     }
     else // is FunDecl or TypeDecl
         throw std::runtime_error("Expected variable declaration but found function or type declaration");
 }
 
-std::shared_ptr<AST::FunctionDeclaration> Parser::parseFunctionDeclaration()
+AST::FunctionDeclaration* Parser::parseFunctionDeclaration()
 {
     auto decl{parseDeclaration()};
     if (decl->getType() == AST::NodeType::FunctionDeclaration)
     {
-        return std::dynamic_pointer_cast<AST::FunctionDeclaration>(decl);
+        return static_cast<AST::FunctionDeclaration*>(decl);
     }
     else
         throw std::runtime_error("Expected function declaration but found variable declaration");
 }
 
-std::shared_ptr<AST::Declaration> Parser::parseDeclaration()
+AST::Declaration* Parser::parseDeclaration()
 {
     // first figure out whether this is a struct declaration
     auto toks{peekTokens(3)};
@@ -2060,7 +2057,7 @@ std::shared_ptr<AST::Declaration> Parser::parseDeclaration()
     }
 }
 
-std::shared_ptr<AST::BlockItem> Parser::parseBlockItem()
+AST::BlockItem* Parser::parseBlockItem()
 {
     auto nextToken{peekToken()};
 
@@ -2073,9 +2070,9 @@ std::shared_ptr<AST::BlockItem> Parser::parseBlockItem()
         return parseStatement();
 }
 
-std::vector<std::shared_ptr<AST::Declaration>> Parser::parseDeclarationList()
+std::vector<AST::Declaration*> Parser::parseDeclarationList()
 {
-    std::vector<std::shared_ptr<AST::Declaration>> declList{};
+    std::vector<AST::Declaration*> declList{};
     auto nextToken{peekToken()};
 
     while (nextToken.has_value())
@@ -2088,18 +2085,18 @@ std::vector<std::shared_ptr<AST::Declaration>> Parser::parseDeclarationList()
     return declList;
 }
 
-std::shared_ptr<AST::Program> Parser::parseProgram()
+AST::Program* Parser::parseProgram()
 {
-    std::vector<std::shared_ptr<AST::Declaration>> decls{parseDeclarationList()};
+    std::vector<AST::Declaration*> decls{parseDeclarationList()};
     std::optional<Token> nextToken{peekToken()};
 
     if (nextToken.has_value())
         raiseError("end of input", tokenTypeToString(nextToken->getType()));
 
-    return std::make_shared<AST::Program>(decls);
+    return _arena.alloc<AST::Program>(decls);
 }
 
-std::shared_ptr<AST::Program> Parser::parse(const std::string &input)
+AST::Program* Parser::parse(const std::string &input)
 {
     _lexer.setInput(input);
 

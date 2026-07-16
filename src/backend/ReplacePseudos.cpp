@@ -1,7 +1,6 @@
 #include <utility>
 #include <map>
 #include <string>
-#include <memory>
 
 #include "Assembly.h"
 #include "ReplacePseudos.h"
@@ -37,14 +36,14 @@ ReplacePseudos::calculateOffset(const std::string &name, ReplacementState &state
 }
 
 ReplaceOperandPair
-ReplacePseudos::replaceOperand(const std::shared_ptr<Assembly::Operand> &operand, ReplacementState &state)
+ReplacePseudos::replaceOperand(Assembly::Operand *operand, ReplacementState &state)
 {
-    if (auto pseudo = std::dynamic_pointer_cast<Assembly::Pseudo>(operand))
+    if (auto pseudo = dynamic_cast<Assembly::Pseudo *>(operand))
     {
         if (_asmSymbolTable.isStatic(pseudo->getName()))
         {
             return {
-                std::make_shared<Assembly::Data>(pseudo->getName(), 0),
+                _arena.alloc<Assembly::Data>(pseudo->getName(), 0),
                 state,
             };
         }
@@ -54,7 +53,7 @@ ReplacePseudos::replaceOperand(const std::shared_ptr<Assembly::Operand> &operand
             if (it != state.offsetMap.end())
             {
                 return {
-                    std::make_shared<Assembly::Memory>(std::make_shared<Assembly::Reg>(Assembly::RegName::BP), it->second),
+                    _arena.alloc<Assembly::Memory>(_arena.alloc<Assembly::Reg>(Assembly::RegName::BP), it->second),
                     state,
                 };
             }
@@ -63,18 +62,18 @@ ReplacePseudos::replaceOperand(const std::shared_ptr<Assembly::Operand> &operand
                 auto [newOffset, newState] = calculateOffset(pseudo->getName(), state);
 
                 return {
-                    std::make_shared<Assembly::Memory>(std::make_shared<Assembly::Reg>(Assembly::RegName::BP), newOffset),
+                    _arena.alloc<Assembly::Memory>(_arena.alloc<Assembly::Reg>(Assembly::RegName::BP), newOffset),
                     newState,
                 };
             }
         }
     }
-    else if (auto pseudoMem = std::dynamic_pointer_cast<Assembly::PseudoMem>(operand))
+    else if (auto pseudoMem = dynamic_cast<Assembly::PseudoMem *>(operand))
     {
         if (_asmSymbolTable.isStatic(pseudoMem->getBase()))
         {
             return {
-                std::make_shared<Assembly::Data>(pseudoMem->getBase(), pseudoMem->getOffset()),
+                _arena.alloc<Assembly::Data>(pseudoMem->getBase(), pseudoMem->getOffset()),
                 state,
             };
         }
@@ -85,7 +84,7 @@ ReplacePseudos::replaceOperand(const std::shared_ptr<Assembly::Operand> &operand
             {
                 // We've already assigned this operand a stack slot
                 return {
-                    std::make_shared<Assembly::Memory>(std::make_shared<Assembly::Reg>(Assembly::RegName::BP), it->second + pseudoMem->getOffset()),
+                    _arena.alloc<Assembly::Memory>(_arena.alloc<Assembly::Reg>(Assembly::RegName::BP), it->second + pseudoMem->getOffset()),
                     state,
                 };
             }
@@ -94,7 +93,7 @@ ReplacePseudos::replaceOperand(const std::shared_ptr<Assembly::Operand> &operand
                 // assign operand name a stack slot, and add its offset to the offset w/tin operand.name to get new operand
                 auto [newOffset, newState] = calculateOffset(pseudoMem->getBase(), state);
                 return {
-                    std::make_shared<Assembly::Memory>(std::make_shared<Assembly::Reg>(Assembly::RegName::BP), newOffset + pseudoMem->getOffset()),
+                    _arena.alloc<Assembly::Memory>(_arena.alloc<Assembly::Reg>(Assembly::RegName::BP), newOffset + pseudoMem->getOffset()),
                     newState,
                 };
             }
@@ -107,18 +106,18 @@ ReplacePseudos::replaceOperand(const std::shared_ptr<Assembly::Operand> &operand
 }
 
 ReplaceInstPair
-ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Instruction> &inst, ReplacementState &state)
+ReplacePseudos::replacePseudosInInstruction(Assembly::Instruction *inst, ReplacementState &state)
 {
     switch (inst->getType())
     {
     case Assembly::NodeType::Mov:
     {
-        auto mov = std::dynamic_pointer_cast<Assembly::Mov>(inst);
+        auto mov = static_cast<Assembly::Mov *>(inst);
 
         auto [newSrc, state1] = replaceOperand(mov->getSrc(), state);
         auto [newDst, state2] = replaceOperand(mov->getDst(), state1);
 
-        auto newMov = std::make_shared<Assembly::Mov>(mov->getAsmType(), newSrc, newDst);
+        auto newMov = _arena.alloc<Assembly::Mov>(mov->getAsmType(), newSrc, newDst);
 
         return {
             newMov,
@@ -127,12 +126,12 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Movsx:
     {
-        auto movsx = std::dynamic_pointer_cast<Assembly::Movsx>(inst);
+        auto movsx = static_cast<Assembly::Movsx *>(inst);
 
         auto [newSrc, state1] = replaceOperand(movsx->getSrc(), state);
         auto [newDst, state2] = replaceOperand(movsx->getDst(), state1);
 
-        auto newMovsx = std::make_shared<Assembly::Movsx>(movsx->getSrcType(), movsx->getDstType(), newSrc, newDst);
+        auto newMovsx = _arena.alloc<Assembly::Movsx>(movsx->getSrcType(), movsx->getDstType(), newSrc, newDst);
 
         return {
             newMovsx,
@@ -141,12 +140,12 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::MovZeroExtend:
     {
-        auto movzx = std::dynamic_pointer_cast<Assembly::MovZeroExtend>(inst);
+        auto movzx = static_cast<Assembly::MovZeroExtend *>(inst);
 
         auto [newSrc, state1] = replaceOperand(movzx->getSrc(), state);
         auto [newDst, state2] = replaceOperand(movzx->getDst(), state1);
 
-        auto newMovzx = std::make_shared<Assembly::MovZeroExtend>(movzx->getSrcType(), movzx->getDstType(), newSrc, newDst);
+        auto newMovzx = _arena.alloc<Assembly::MovZeroExtend>(movzx->getSrcType(), movzx->getDstType(), newSrc, newDst);
 
         return {
             newMovzx,
@@ -155,12 +154,12 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Lea:
     {
-        auto lea = std::dynamic_pointer_cast<Assembly::Lea>(inst);
+        auto lea = static_cast<Assembly::Lea *>(inst);
 
         auto [newSrc, state1] = replaceOperand(lea->getSrc(), state);
         auto [newDst, state2] = replaceOperand(lea->getDst(), state1);
 
-        auto newLea = std::make_shared<Assembly::Lea>(newSrc, newDst);
+        auto newLea = _arena.alloc<Assembly::Lea>(newSrc, newDst);
 
         return {
             newLea,
@@ -169,11 +168,11 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Unary:
     {
-        auto unary = std::dynamic_pointer_cast<Assembly::Unary>(inst);
+        auto unary = static_cast<Assembly::Unary *>(inst);
 
         auto [newDst, state1] = replaceOperand(unary->getOperand(), state);
 
-        auto newUnary = std::make_shared<Assembly::Unary>(unary->getOp(), unary->getAsmType(), newDst);
+        auto newUnary = _arena.alloc<Assembly::Unary>(unary->getOp(), unary->getAsmType(), newDst);
 
         return {
             newUnary,
@@ -182,12 +181,12 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Binary:
     {
-        auto binary = std::dynamic_pointer_cast<Assembly::Binary>(inst);
+        auto binary = static_cast<Assembly::Binary *>(inst);
 
         auto [newSrc, state1] = replaceOperand(binary->getSrc(), state);
         auto [newDst, state2] = replaceOperand(binary->getDst(), state1);
 
-        auto newBinary = std::make_shared<Assembly::Binary>(binary->getOp(), binary->getAsmType(), newSrc, newDst);
+        auto newBinary = _arena.alloc<Assembly::Binary>(binary->getOp(), binary->getAsmType(), newSrc, newDst);
 
         return {
             newBinary,
@@ -196,12 +195,12 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Cmp:
     {
-        auto cmp = std::dynamic_pointer_cast<Assembly::Cmp>(inst);
+        auto cmp = static_cast<Assembly::Cmp *>(inst);
 
         auto [newSrc, state1] = replaceOperand(cmp->getSrc(), state);
         auto [newDst, state2] = replaceOperand(cmp->getDst(), state1);
 
-        auto newCmp = std::make_shared<Assembly::Cmp>(cmp->getAsmType(), newSrc, newDst);
+        auto newCmp = _arena.alloc<Assembly::Cmp>(cmp->getAsmType(), newSrc, newDst);
 
         return {
             newCmp,
@@ -210,11 +209,11 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Idiv:
     {
-        auto idiv = std::dynamic_pointer_cast<Assembly::Idiv>(inst);
+        auto idiv = static_cast<Assembly::Idiv *>(inst);
 
         auto [newOperand, state1] = replaceOperand(idiv->getOperand(), state);
 
-        auto newIdiv = std::make_shared<Assembly::Idiv>(idiv->getAsmType(), newOperand);
+        auto newIdiv = _arena.alloc<Assembly::Idiv>(idiv->getAsmType(), newOperand);
 
         return {
             newIdiv,
@@ -223,11 +222,11 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Div:
     {
-        auto div = std::dynamic_pointer_cast<Assembly::Div>(inst);
+        auto div = static_cast<Assembly::Div *>(inst);
 
         auto [newOperand, state1] = replaceOperand(div->getOperand(), state);
 
-        auto newDiv = std::make_shared<Assembly::Div>(div->getAsmType(), newOperand);
+        auto newDiv = _arena.alloc<Assembly::Div>(div->getAsmType(), newOperand);
 
         return {
             newDiv,
@@ -236,11 +235,11 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::SetCC:
     {
-        auto setCC = std::dynamic_pointer_cast<Assembly::SetCC>(inst);
+        auto setCC = static_cast<Assembly::SetCC *>(inst);
 
         auto [newOperand, state1] = replaceOperand(setCC->getOperand(), state);
 
-        auto newSetCC = std::make_shared<Assembly::SetCC>(setCC->getCondCode(), newOperand);
+        auto newSetCC = _arena.alloc<Assembly::SetCC>(setCC->getCondCode(), newOperand);
 
         return {
             newSetCC,
@@ -249,10 +248,10 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Push:
     {
-        auto push = std::dynamic_pointer_cast<Assembly::Push>(inst);
+        auto push = static_cast<Assembly::Push *>(inst);
 
         auto [newOperand, state1] = replaceOperand(push->getOperand(), state);
-        auto newPush = std::make_shared<Assembly::Push>(newOperand);
+        auto newPush = _arena.alloc<Assembly::Push>(newOperand);
 
         return {
             newPush,
@@ -261,11 +260,11 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Cvttsd2si:
     {
-        auto cvt = std::dynamic_pointer_cast<Assembly::Cvttsd2si>(inst);
+        auto cvt = static_cast<Assembly::Cvttsd2si *>(inst);
 
         auto [newSrc, state1] = replaceOperand(cvt->getSrc(), state);
         auto [newDst, state2] = replaceOperand(cvt->getDst(), state1);
-        auto newCvt = std::make_shared<Assembly::Cvttsd2si>(cvt->getAsmType(), newSrc, newDst);
+        auto newCvt = _arena.alloc<Assembly::Cvttsd2si>(cvt->getAsmType(), newSrc, newDst);
 
         return {
             newCvt,
@@ -274,11 +273,11 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
     case Assembly::NodeType::Cvtsi2sd:
     {
-        auto cvt = std::dynamic_pointer_cast<Assembly::Cvtsi2sd>(inst);
+        auto cvt = static_cast<Assembly::Cvtsi2sd *>(inst);
 
         auto [newSrc, state1] = replaceOperand(cvt->getSrc(), state);
         auto [newDst, state2] = replaceOperand(cvt->getDst(), state1);
-        auto newCvt = std::make_shared<Assembly::Cvtsi2sd>(cvt->getAsmType(), newSrc, newDst);
+        auto newCvt = _arena.alloc<Assembly::Cvtsi2sd>(cvt->getAsmType(), newSrc, newDst);
 
         return {
             newCvt,
@@ -305,10 +304,10 @@ ReplacePseudos::replacePseudosInInstruction(const std::shared_ptr<Assembly::Inst
     }
 }
 
-std::shared_ptr<Assembly::TopLevel>
-ReplacePseudos::replacePseudosInTopLevel(const std::shared_ptr<Assembly::TopLevel> &topLevel)
+Assembly::TopLevel *
+ReplacePseudos::replacePseudosInTopLevel(Assembly::TopLevel *topLevel)
 {
-    if (auto func = std::dynamic_pointer_cast<Assembly::Function>(topLevel))
+    if (auto func = dynamic_cast<Assembly::Function *>(topLevel))
     {
         // should we stick returns_on_stack in the AST or symbol table?
         int startingOffset = 0;
@@ -318,9 +317,9 @@ ReplacePseudos::replacePseudosInTopLevel(const std::shared_ptr<Assembly::TopLeve
         }
 
         auto currState{createInitState(startingOffset)};
-        std::vector<std::shared_ptr<Assembly::Instruction>> fixedInstructions{};
+        std::vector<Assembly::Instruction *> fixedInstructions{};
 
-        for (auto &inst : func->getInstructions())
+        for (auto inst : func->getInstructions())
         {
             auto [newInst, newState] = replacePseudosInInstruction(inst, currState);
             currState = newState;
@@ -328,22 +327,22 @@ ReplacePseudos::replacePseudosInTopLevel(const std::shared_ptr<Assembly::TopLeve
         }
         _asmSymbolTable.setBytesRequired(func->getName(), currState.currOffset);
 
-        return std::make_shared<Assembly::Function>(func->getName(), func->isGlobal(), fixedInstructions);
+        return _arena.alloc<Assembly::Function>(func->getName(), func->isGlobal(), fixedInstructions);
     }
     else
         return topLevel;
 }
 
-std::shared_ptr<Assembly::Program>
-ReplacePseudos::replacePseudos(const std::shared_ptr<Assembly::Program> &prog)
+Assembly::Program *
+ReplacePseudos::replacePseudos(Assembly::Program *prog)
 {
-    std::vector<std::shared_ptr<Assembly::TopLevel>> fixedTls{};
+    std::vector<Assembly::TopLevel *> fixedTls{};
 
-    for (auto &tl : prog->getTopLevels())
+    for (auto tl : prog->getTopLevels())
     {
         auto fixedTl = replacePseudosInTopLevel(tl);
         fixedTls.push_back(fixedTl);
     }
 
-    return std::make_shared<Assembly::Program>(fixedTls);
+    return _arena.alloc<Assembly::Program>(fixedTls);
 }

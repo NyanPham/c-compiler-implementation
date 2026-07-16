@@ -63,7 +63,7 @@ namespace cfg
     struct BasicBlock
     {
         NodeID id;
-        std::vector<std::pair<V, std::shared_ptr<I>>> instructions;
+        std::vector<std::pair<V, I *>> instructions;
         std::vector<NodeID> preds;
         std::vector<NodeID> succs;
         V value;
@@ -80,15 +80,15 @@ namespace cfg
 
     // Partition instructions into basic blocks
     template <typename I>
-    std::vector<std::vector<std::shared_ptr<I>>> partitionIntoBasicBlocks(const std::vector<std::shared_ptr<I>> &instructions);
+    std::vector<std::vector<I *>> partitionIntoBasicBlocks(const std::vector<I *> &instructions);
 
     // Build a CFG from a list of instructions
     template <typename I>
-    Graph<std::monostate, I> instructionsToCFG(const std::string &debugLabel, const std::vector<std::shared_ptr<I>> &instructions);
+    Graph<std::monostate, I> instructionsToCFG(const std::string &debugLabel, const std::vector<I *> &instructions);
 
     // Convert CFG back to instructions
     template <typename I>
-    std::vector<std::shared_ptr<I>> cfgToInstructions(const Graph<std::monostate, I> &g);
+    std::vector<I *> cfgToInstructions(const Graph<std::monostate, I> &g);
 
     // Get successors for a node
     template <typename V, typename I>

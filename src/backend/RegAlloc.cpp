@@ -4,7 +4,6 @@
 #include <set>
 #include <map>
 #include <string>
-#include <memory>
 #include <algorithm>
 #include <iostream>
 #include <fstream>
@@ -35,8 +34,8 @@ public:
 
     struct Node
     {
-        std::shared_ptr<Assembly::Operand> id;
-        std::set<std::shared_ptr<Assembly::Operand>> neighbors;
+        Assembly::Operand* id;
+        std::set<Assembly::Operand*> neighbors;
         double spillCost;
         int color; // -1 means no color assigned
         bool pruned;
@@ -45,8 +44,8 @@ public:
         Node()
             : id(nullptr), neighbors(), spillCost(0.0), color(-1), pruned(false) {}
 
-        Node(const std::shared_ptr<Assembly::Operand> &id_,
-             const std::set<std::shared_ptr<Assembly::Operand>> &neighbors_ = {},
+        Node(Assembly::Operand* id_,
+             const std::set<Assembly::Operand*> &neighbors_ = {},
              double spillCost_ = 0.0,
              int color_ = -1,
              bool pruned_ = false)
@@ -86,85 +85,86 @@ public:
         }
     };
 
-    using Graph = std::map<std::shared_ptr<Assembly::Operand>, Node>;
+    using Graph = std::map<Assembly::Operand*, Node>;
     RegAllocImpl(const RegType &regType,
-                 const std::map<std::string, std::shared_ptr<Assembly::Pseudo>> &pseudoMapIn,
-                 const std::map<Assembly::RegName, std::shared_ptr<Assembly::Reg>> &hardregMapIn)
-        : R(regType), pseudoMap(pseudoMapIn), hardRegMap(hardregMapIn) {}
+                 const std::map<std::string, Assembly::Pseudo*> &pseudoMapIn,
+                 const std::map<Assembly::RegName, Assembly::Reg*> &hardregMapIn,
+                 ArenaAllocator& arena)
+        : R(regType), pseudoMap(pseudoMapIn), hardRegMap(hardregMapIn), _arena(arena) {}
 
-    RegAllocImpl(const RegType &regType) : R(regType) {}
+    RegAllocImpl(const RegType &regType, ArenaAllocator& arena) : R(regType), _arena(arena) {}
 
     // extract all operands from an instruction.
     // NOTE: don't need to include implicit operands (e.g. ax/dx for cdq)
     // because we only use this to find pseudos
-    std::vector<std::shared_ptr<Assembly::Operand>> getOperands(const std::shared_ptr<Assembly::Instruction> &instr)
+    std::vector<Assembly::Operand*> getOperands(Assembly::Instruction* instr)
     {
         using namespace Assembly;
         switch (instr->getType())
         {
         case NodeType::Mov:
         {
-            auto mov = std::dynamic_pointer_cast<Mov>(instr);
+            auto mov = static_cast<Mov*>(instr);
             return {mov->getSrc(), mov->getDst()};
         }
         case NodeType::Movsx:
         {
-            auto movsx = std::dynamic_pointer_cast<Movsx>(instr);
+            auto movsx = static_cast<Movsx*>(instr);
             return {movsx->getSrc(), movsx->getDst()};
         }
         case NodeType::MovZeroExtend:
         {
-            auto zx = std::dynamic_pointer_cast<MovZeroExtend>(instr);
+            auto zx = static_cast<MovZeroExtend*>(instr);
             return {zx->getSrc(), zx->getDst()};
         }
         case NodeType::Lea:
         {
-            auto lea = std::dynamic_pointer_cast<Lea>(instr);
+            auto lea = static_cast<Lea*>(instr);
             return {lea->getSrc(), lea->getDst()};
         }
         case NodeType::Cvttsd2si:
         {
-            auto cvt = std::dynamic_pointer_cast<Cvttsd2si>(instr);
+            auto cvt = static_cast<Cvttsd2si*>(instr);
             return {cvt->getSrc(), cvt->getDst()};
         }
         case NodeType::Cvtsi2sd:
         {
-            auto cvt = std::dynamic_pointer_cast<Cvtsi2sd>(instr);
+            auto cvt = static_cast<Cvtsi2sd*>(instr);
             return {cvt->getSrc(), cvt->getDst()};
         }
         case NodeType::Unary:
         {
-            auto unary = std::dynamic_pointer_cast<Unary>(instr);
+            auto unary = static_cast<Unary*>(instr);
             return {unary->getOperand()};
         }
         case NodeType::Binary:
         {
-            auto bin = std::dynamic_pointer_cast<Binary>(instr);
+            auto bin = static_cast<Binary*>(instr);
             return {bin->getSrc(), bin->getDst()};
         }
         case NodeType::Cmp:
         {
-            auto cmp = std::dynamic_pointer_cast<Cmp>(instr);
+            auto cmp = static_cast<Cmp*>(instr);
             return {cmp->getSrc(), cmp->getDst()};
         }
         case NodeType::Idiv:
         {
-            auto idiv = std::dynamic_pointer_cast<Idiv>(instr);
+            auto idiv = static_cast<Idiv*>(instr);
             return {idiv->getOperand()};
         }
         case NodeType::Div:
         {
-            auto div = std::dynamic_pointer_cast<Div>(instr);
+            auto div = static_cast<Div*>(instr);
             return {div->getOperand()};
         }
         case NodeType::SetCC:
         {
-            auto setcc = std::dynamic_pointer_cast<SetCC>(instr);
+            auto setcc = static_cast<SetCC*>(instr);
             return {setcc->getOperand()};
         }
         case NodeType::Push:
         {
-            auto push = std::dynamic_pointer_cast<Push>(instr);
+            auto push = static_cast<Push*>(instr);
             return {push->getOperand()};
         }
         case NodeType::Label:
@@ -181,74 +181,74 @@ public:
         }
     }
 
-    static std::vector<std::shared_ptr<Assembly::Operand>> getOperandsStatic(const std::shared_ptr<Assembly::Instruction> &instr)
+    static std::vector<Assembly::Operand*> getOperandsStatic(Assembly::Instruction* instr)
     {
         using namespace Assembly;
         switch (instr->getType())
         {
         case NodeType::Mov:
         {
-            auto mov = std::dynamic_pointer_cast<Mov>(instr);
+            auto mov = static_cast<Mov*>(instr);
             return {mov->getSrc(), mov->getDst()};
         }
         case NodeType::Movsx:
         {
-            auto movsx = std::dynamic_pointer_cast<Movsx>(instr);
+            auto movsx = static_cast<Movsx*>(instr);
             return {movsx->getSrc(), movsx->getDst()};
         }
         case NodeType::MovZeroExtend:
         {
-            auto zx = std::dynamic_pointer_cast<MovZeroExtend>(instr);
+            auto zx = static_cast<MovZeroExtend*>(instr);
             return {zx->getSrc(), zx->getDst()};
         }
         case NodeType::Lea:
         {
-            auto lea = std::dynamic_pointer_cast<Lea>(instr);
+            auto lea = static_cast<Lea*>(instr);
             return {lea->getSrc(), lea->getDst()};
         }
         case NodeType::Cvttsd2si:
         {
-            auto cvt = std::dynamic_pointer_cast<Cvttsd2si>(instr);
+            auto cvt = static_cast<Cvttsd2si*>(instr);
             return {cvt->getSrc(), cvt->getDst()};
         }
         case NodeType::Cvtsi2sd:
         {
-            auto cvt = std::dynamic_pointer_cast<Cvtsi2sd>(instr);
+            auto cvt = static_cast<Cvtsi2sd*>(instr);
             return {cvt->getSrc(), cvt->getDst()};
         }
         case NodeType::Unary:
         {
-            auto unary = std::dynamic_pointer_cast<Unary>(instr);
+            auto unary = static_cast<Unary*>(instr);
             return {unary->getOperand()};
         }
         case NodeType::Binary:
         {
-            auto bin = std::dynamic_pointer_cast<Binary>(instr);
+            auto bin = static_cast<Binary*>(instr);
             return {bin->getSrc(), bin->getDst()};
         }
         case NodeType::Cmp:
         {
-            auto cmp = std::dynamic_pointer_cast<Cmp>(instr);
+            auto cmp = static_cast<Cmp*>(instr);
             return {cmp->getSrc(), cmp->getDst()};
         }
         case NodeType::Idiv:
         {
-            auto idiv = std::dynamic_pointer_cast<Idiv>(instr);
+            auto idiv = static_cast<Idiv*>(instr);
             return {idiv->getOperand()};
         }
         case NodeType::Div:
         {
-            auto div = std::dynamic_pointer_cast<Div>(instr);
+            auto div = static_cast<Div*>(instr);
             return {div->getOperand()};
         }
         case NodeType::SetCC:
         {
-            auto setcc = std::dynamic_pointer_cast<SetCC>(instr);
+            auto setcc = static_cast<SetCC*>(instr);
             return {setcc->getOperand()};
         }
         case NodeType::Push:
         {
-            auto push = std::dynamic_pointer_cast<Push>(instr);
+            auto push = static_cast<Push*>(instr);
             return {push->getOperand()};
         }
         case NodeType::Label:
@@ -266,77 +266,77 @@ public:
     }
 
     // map functon f over all the operands in an instruction
-    std::shared_ptr<Assembly::Instruction> replaceOps(
-        const std::function<std::shared_ptr<Assembly::Operand>(const std::shared_ptr<Assembly::Operand> &)> &f,
-        const std::shared_ptr<Assembly::Instruction> &instr)
+    Assembly::Instruction* replaceOps(
+        const std::function<Assembly::Operand*(Assembly::Operand*)> &f,
+        Assembly::Instruction* instr)
     {
         using namespace Assembly;
         switch (instr->getType())
         {
         case NodeType::Mov:
         {
-            auto mov = std::dynamic_pointer_cast<Mov>(instr);
-            return std::make_shared<Mov>(mov->getAsmType(), f(mov->getSrc()), f(mov->getDst()));
+            auto mov = static_cast<Mov*>(instr);
+            return _arena.alloc<Mov>(mov->getAsmType(), f(mov->getSrc()), f(mov->getDst()));
         }
         case NodeType::Movsx:
         {
-            auto movsx = std::dynamic_pointer_cast<Movsx>(instr);
-            return std::make_shared<Movsx>(movsx->getSrcType(), movsx->getDstType(), f(movsx->getSrc()), f(movsx->getDst()));
+            auto movsx = static_cast<Movsx*>(instr);
+            return _arena.alloc<Movsx>(movsx->getSrcType(), movsx->getDstType(), f(movsx->getSrc()), f(movsx->getDst()));
         }
         case NodeType::MovZeroExtend:
         {
-            auto zx = std::dynamic_pointer_cast<MovZeroExtend>(instr);
-            return std::make_shared<MovZeroExtend>(zx->getSrcType(), zx->getDstType(), f(zx->getSrc()), f(zx->getDst()));
+            auto zx = static_cast<MovZeroExtend*>(instr);
+            return _arena.alloc<MovZeroExtend>(zx->getSrcType(), zx->getDstType(), f(zx->getSrc()), f(zx->getDst()));
         }
         case NodeType::Lea:
         {
-            auto lea = std::dynamic_pointer_cast<Lea>(instr);
-            return std::make_shared<Lea>(f(lea->getSrc()), f(lea->getDst()));
+            auto lea = static_cast<Lea*>(instr);
+            return _arena.alloc<Lea>(f(lea->getSrc()), f(lea->getDst()));
         }
         case NodeType::Cvttsd2si:
         {
-            auto cvt = std::dynamic_pointer_cast<Cvttsd2si>(instr);
-            return std::make_shared<Cvttsd2si>(cvt->getAsmType(), f(cvt->getSrc()), f(cvt->getDst()));
+            auto cvt = static_cast<Cvttsd2si*>(instr);
+            return _arena.alloc<Cvttsd2si>(cvt->getAsmType(), f(cvt->getSrc()), f(cvt->getDst()));
         }
         case NodeType::Cvtsi2sd:
         {
-            auto cvt = std::dynamic_pointer_cast<Cvtsi2sd>(instr);
-            return std::make_shared<Cvtsi2sd>(cvt->getAsmType(), f(cvt->getSrc()), f(cvt->getDst()));
+            auto cvt = static_cast<Cvtsi2sd*>(instr);
+            return _arena.alloc<Cvtsi2sd>(cvt->getAsmType(), f(cvt->getSrc()), f(cvt->getDst()));
         }
         case NodeType::Unary:
         {
-            auto unary = std::dynamic_pointer_cast<Unary>(instr);
-            return std::make_shared<Unary>(unary->getOp(), unary->getAsmType(), f(unary->getOperand()));
+            auto unary = static_cast<Unary*>(instr);
+            return _arena.alloc<Unary>(unary->getOp(), unary->getAsmType(), f(unary->getOperand()));
         }
         case NodeType::Binary:
         {
-            auto bin = std::dynamic_pointer_cast<Binary>(instr);
-            return std::make_shared<Binary>(bin->getOp(), bin->getAsmType(), f(bin->getSrc()), f(bin->getDst()));
+            auto bin = static_cast<Binary*>(instr);
+            return _arena.alloc<Binary>(bin->getOp(), bin->getAsmType(), f(bin->getSrc()), f(bin->getDst()));
         }
         case NodeType::Cmp:
         {
-            auto cmp = std::dynamic_pointer_cast<Cmp>(instr);
-            return std::make_shared<Cmp>(cmp->getAsmType(), f(cmp->getSrc()), f(cmp->getDst()));
+            auto cmp = static_cast<Cmp*>(instr);
+            return _arena.alloc<Cmp>(cmp->getAsmType(), f(cmp->getSrc()), f(cmp->getDst()));
         }
         case NodeType::Idiv:
         {
-            auto idiv = std::dynamic_pointer_cast<Idiv>(instr);
-            return std::make_shared<Idiv>(idiv->getAsmType(), f(idiv->getOperand()));
+            auto idiv = static_cast<Idiv*>(instr);
+            return _arena.alloc<Idiv>(idiv->getAsmType(), f(idiv->getOperand()));
         }
         case NodeType::Div:
         {
-            auto div = std::dynamic_pointer_cast<Div>(instr);
-            return std::make_shared<Div>(div->getAsmType(), f(div->getOperand()));
+            auto div = static_cast<Div*>(instr);
+            return _arena.alloc<Div>(div->getAsmType(), f(div->getOperand()));
         }
         case NodeType::SetCC:
         {
-            auto setcc = std::dynamic_pointer_cast<SetCC>(instr);
-            return std::make_shared<SetCC>(setcc->getCondCode(), f(setcc->getOperand()));
+            auto setcc = static_cast<SetCC*>(instr);
+            return _arena.alloc<SetCC>(setcc->getCondCode(), f(setcc->getOperand()));
         }
         case NodeType::Push:
         {
-            auto push = std::dynamic_pointer_cast<Push>(instr);
-            return std::make_shared<Push>(f(push->getOperand()));
+            auto push = static_cast<Push*>(instr);
+            return _arena.alloc<Push>(f(push->getOperand()));
         }
         case NodeType::Label:
         case NodeType::Call:
@@ -352,16 +352,16 @@ public:
         }
     }
 
-    std::vector<std::shared_ptr<Assembly::Instruction>> cleanupMovs(
-        const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs)
+    std::vector<Assembly::Instruction*> cleanupMovs(
+        const std::vector<Assembly::Instruction*> &instrs)
     {
         using namespace Assembly;
-        std::vector<std::shared_ptr<Assembly::Instruction>> result;
+        std::vector<Assembly::Instruction*> result;
         for (const auto &instr : instrs)
         {
             if (instr->getType() == NodeType::Mov)
             {
-                auto mov = std::dynamic_pointer_cast<Assembly::Mov>(instr);
+                auto mov = static_cast<Assembly::Mov*>(instr);
                 if (*mov->getSrc() == *mov->getDst())
                     continue;
             }
@@ -370,7 +370,7 @@ public:
         return result;
     }
 
-    static std::string showNodeId(const std::shared_ptr<Assembly::Operand> op)
+    static std::string showNodeId(Assembly::Operand* op)
     {
         using namespace Assembly;
         std::string s;
@@ -378,13 +378,13 @@ public:
         {
         case NodeType::Reg:
         {
-            auto r = std::dynamic_pointer_cast<Assembly::Reg>(op);
+            auto r = static_cast<Assembly::Reg*>(op);
             s = asmPrettyPrint.showRegName(r->getName());
             break;
         }
         case NodeType::Pseudo:
         {
-            auto p = std::dynamic_pointer_cast<Assembly::Pseudo>(op);
+            auto p = static_cast<Assembly::Pseudo*>(op);
             s = p->getName();
             break;
         }
@@ -400,7 +400,7 @@ public:
         return static_cast<int>(R.allHardregs.size());
     }
 
-    Node &getNodeById(Graph &g, const std::shared_ptr<Assembly::Operand> &id)
+    Node &getNodeById(Graph &g, Assembly::Operand* id)
     {
         auto it = g.find(id);
         if (it == g.end())
@@ -410,7 +410,7 @@ public:
         return it->second;
     }
 
-    void addEdge(Graph &g, const std::shared_ptr<Assembly::Operand> &a, const std::shared_ptr<Assembly::Operand> &b)
+    void addEdge(Graph &g, Assembly::Operand* a, Assembly::Operand* b)
     {
         auto iterA = g.find(a);
         auto iterB = g.find(b);
@@ -424,9 +424,9 @@ public:
     // utility function
 
     void regsUsedAndWritten(
-        const std::shared_ptr<Assembly::Instruction> &instr,
-        std::set<std::shared_ptr<Assembly::Operand>> &used,
-        std::set<std::shared_ptr<Assembly::Operand>> &written,
+        Assembly::Instruction* instr,
+        std::set<Assembly::Operand*> &used,
+        std::set<Assembly::Operand*> &written,
         AssemblySymbols::AsmSymbolTable &asmSymbol)
     {
         using namespace Assembly;
@@ -434,7 +434,7 @@ public:
         written.clear();
 
         // Helper lambdas for operand analysis
-        auto regsUsedToRead = [](const std::shared_ptr<Operand> &opr) -> std::vector<std::shared_ptr<Operand>>
+        auto regsUsedToRead = [](Assembly::Operand* opr) -> std::vector<Assembly::Operand*>
         {
             switch (opr->getType())
             {
@@ -443,15 +443,15 @@ public:
                 return {opr};
             case NodeType::Memory:
             {
-                auto mem = std::dynamic_pointer_cast<Assembly::Memory>(opr);
-                std::vector<std::shared_ptr<Operand>> v;
+                auto mem = static_cast<Assembly::Memory*>(opr);
+                std::vector<Assembly::Operand*> v;
                 v.push_back(mem->getReg());
                 return v;
             }
             case NodeType::Indexed:
             {
-                auto idx = std::dynamic_pointer_cast<Assembly::Indexed>(opr);
-                std::vector<std::shared_ptr<Operand>> v;
+                auto idx = static_cast<Assembly::Indexed*>(opr);
+                std::vector<Assembly::Operand*> v;
                 v.push_back(idx->getBase());
                 v.push_back(idx->getIndex());
                 return v;
@@ -465,7 +465,7 @@ public:
             }
         };
 
-        auto regsUsedToUpdate = [](const std::shared_ptr<Operand> &opr) -> std::pair<std::vector<std::shared_ptr<Operand>>, std::vector<std::shared_ptr<Operand>>>
+        auto regsUsedToUpdate = [](Assembly::Operand* opr) -> std::pair<std::vector<Assembly::Operand*>, std::vector<Assembly::Operand*>>
         {
             switch (opr->getType())
             {
@@ -474,15 +474,15 @@ public:
                 return {{}, {opr}};
             case NodeType::Memory:
             {
-                auto mem = std::dynamic_pointer_cast<Assembly::Memory>(opr);
-                std::vector<std::shared_ptr<Operand>> v1, v2;
+                auto mem = static_cast<Assembly::Memory*>(opr);
+                std::vector<Assembly::Operand*> v1, v2;
                 v1.push_back(mem->getReg());
                 return {v1, v2};
             }
             case NodeType::Indexed:
             {
-                auto idx = std::dynamic_pointer_cast<Assembly::Indexed>(opr);
-                std::vector<std::shared_ptr<Operand>> v1, v2;
+                auto idx = static_cast<Assembly::Indexed*>(opr);
+                std::vector<Assembly::Operand*> v1, v2;
                 v1.push_back(idx->getBase());
                 v1.push_back(idx->getIndex());
                 return {v1, v2};
@@ -497,116 +497,116 @@ public:
         };
 
         // Determine opsUsed and opsWritten for the instruction
-        std::vector<std::shared_ptr<Operand>> opsUsed, opsWritten;
+        std::vector<Assembly::Operand*> opsUsed, opsWritten;
         switch (instr->getType())
         {
         case NodeType::Mov:
         {
-            auto mov = std::dynamic_pointer_cast<Mov>(instr);
+            auto mov = static_cast<Mov*>(instr);
             opsUsed = {mov->getSrc()};
             opsWritten = {mov->getDst()};
             break;
         }
         case NodeType::MovZeroExtend:
         {
-            auto zx = std::dynamic_pointer_cast<MovZeroExtend>(instr);
+            auto zx = static_cast<MovZeroExtend*>(instr);
             opsUsed = {zx->getSrc()};
             opsWritten = {zx->getDst()};
             break;
         }
         case NodeType::Movsx:
         {
-            auto sx = std::dynamic_pointer_cast<Movsx>(instr);
+            auto sx = static_cast<Movsx*>(instr);
             opsUsed = {sx->getSrc()};
             opsWritten = {sx->getDst()};
             break;
         }
         case NodeType::Cvtsi2sd:
         {
-            auto cvt = std::dynamic_pointer_cast<Cvtsi2sd>(instr);
+            auto cvt = static_cast<Cvtsi2sd*>(instr);
             opsUsed = {cvt->getSrc()};
             opsWritten = {cvt->getDst()};
             break;
         }
         case NodeType::Cvttsd2si:
         {
-            auto cvt = std::dynamic_pointer_cast<Cvttsd2si>(instr);
+            auto cvt = static_cast<Cvttsd2si*>(instr);
             opsUsed = {cvt->getSrc()};
             opsWritten = {cvt->getDst()};
             break;
         }
         case NodeType::Binary:
         {
-            auto bin = std::dynamic_pointer_cast<Binary>(instr);
+            auto bin = static_cast<Binary*>(instr);
             opsUsed = {bin->getSrc(), bin->getDst()};
             opsWritten = {bin->getDst()};
             break;
         }
         case NodeType::Unary:
         {
-            auto unary = std::dynamic_pointer_cast<Unary>(instr);
+            auto unary = static_cast<Unary*>(instr);
             opsUsed = {unary->getOperand()};
             opsWritten = {unary->getOperand()};
             break;
         }
         case NodeType::Cmp:
         {
-            auto cmp = std::dynamic_pointer_cast<Cmp>(instr);
+            auto cmp = static_cast<Cmp*>(instr);
             opsUsed = {cmp->getSrc(), cmp->getDst()};
             break;
         }
         case NodeType::SetCC:
         {
-            auto setcc = std::dynamic_pointer_cast<SetCC>(instr);
+            auto setcc = static_cast<SetCC*>(instr);
             opsWritten = {setcc->getOperand()};
             break;
         }
         case NodeType::Push:
         {
-            auto push = std::dynamic_pointer_cast<Push>(instr);
+            auto push = static_cast<Push*>(instr);
             opsUsed = {push->getOperand()};
             break;
         }
         case NodeType::Idiv:
         {
-            auto idiv = std::dynamic_pointer_cast<Idiv>(instr);
-            opsUsed = {idiv->getOperand(), std::make_shared<Reg>(RegName::AX), std::make_shared<Reg>(RegName::DX)};
-            opsWritten = {std::make_shared<Reg>(RegName::AX), std::make_shared<Reg>(RegName::DX)};
+            auto idiv = static_cast<Idiv*>(instr);
+            opsUsed = {idiv->getOperand(), _arena.alloc<Reg>(RegName::AX), _arena.alloc<Reg>(RegName::DX)};
+            opsWritten = {_arena.alloc<Reg>(RegName::AX), _arena.alloc<Reg>(RegName::DX)};
             break;
         }
         case NodeType::Div:
         {
-            auto div = std::dynamic_pointer_cast<Div>(instr);
-            opsUsed = {div->getOperand(), std::make_shared<Reg>(RegName::AX), std::make_shared<Reg>(RegName::DX)};
-            opsWritten = {std::make_shared<Reg>(RegName::AX), std::make_shared<Reg>(RegName::DX)};
+            auto div = static_cast<Div*>(instr);
+            opsUsed = {div->getOperand(), _arena.alloc<Reg>(RegName::AX), _arena.alloc<Reg>(RegName::DX)};
+            opsWritten = {_arena.alloc<Reg>(RegName::AX), _arena.alloc<Reg>(RegName::DX)};
             break;
         }
         case NodeType::Cdq:
         {
-            opsUsed = {std::make_shared<Reg>(RegName::AX)};
-            opsWritten = {std::make_shared<Reg>(RegName::DX)};
+            opsUsed = {_arena.alloc<Reg>(RegName::AX)};
+            opsWritten = {_arena.alloc<Reg>(RegName::DX)};
             break;
         }
         case NodeType::Call:
         {
-            auto call = std::dynamic_pointer_cast<Call>(instr);
+            auto call = static_cast<Call*>(instr);
             std::vector<Assembly::RegName> paramRegs = asmSymbol.paramRegsUsed(call->getFnName());
             for (const auto &r : paramRegs)
             {
                 if (std::find(R.allHardregs.begin(), R.allHardregs.end(), r) != R.allHardregs.end())
                 {
-                    opsUsed.push_back(std::make_shared<Reg>(r));
+                    opsUsed.push_back(_arena.alloc<Reg>(r));
                 }
             }
             for (const auto &reg : R.callerSavedRegs)
             {
-                opsWritten.push_back(std::make_shared<Reg>(reg));
+                opsWritten.push_back(_arena.alloc<Reg>(reg));
             }
             break;
         }
         case NodeType::Lea:
         {
-            auto lea = std::dynamic_pointer_cast<Lea>(instr);
+            auto lea = static_cast<Lea*>(instr);
             opsUsed = {lea->getSrc()};
             opsWritten = {lea->getDst()};
             break;
@@ -623,7 +623,7 @@ public:
         }
 
         // regsRead1: flatten opsUsed via regsUsedToRead
-        std::vector<std::shared_ptr<Operand>> regsRead1;
+        std::vector<Assembly::Operand*> regsRead1;
         for (const auto &op : opsUsed)
         {
             auto v = regsUsedToRead(op);
@@ -631,8 +631,8 @@ public:
         }
 
         // regsRead2, regsWritten: split opsWritten via regsUsedToUpdate
-        std::vector<std::shared_ptr<Operand>> regsRead2;
-        std::vector<std::shared_ptr<Operand>> regsWrittenVec;
+        std::vector<Assembly::Operand*> regsRead2;
+        std::vector<Assembly::Operand*> regsWrittenVec;
         for (const auto &op : opsWritten)
         {
             auto p = regsUsedToUpdate(op);
@@ -646,7 +646,7 @@ public:
         written.insert(regsWrittenVec.begin(), regsWrittenVec.end());
     }
 
-    void removeEdge(Graph &g, const std::shared_ptr<Assembly::Operand> &a, const std::shared_ptr<Assembly::Operand> &b)
+    void removeEdge(Graph &g, Assembly::Operand* a, Assembly::Operand* b)
     {
         Node &nd1 = getNodeById(g, a);
         Node &nd2 = getNodeById(g, b);
@@ -654,13 +654,13 @@ public:
         nd2.neighbors.erase(a);
     }
 
-    int degree(Graph &g, const std::shared_ptr<Assembly::Operand> &id)
+    int degree(Graph &g, Assembly::Operand* id)
     {
         Node &nd = getNodeById(g, id);
         return static_cast<int>(nd.neighbors.size());
     }
 
-    bool areNeighbors(Graph &g, const std::shared_ptr<Assembly::Operand> &a, const std::shared_ptr<Assembly::Operand> &b)
+    bool areNeighbors(Graph &g, Assembly::Operand* a, Assembly::Operand* b)
     {
         Node &nd1 = getNodeById(g, a);
         return nd1.neighbors.find(b) != nd1.neighbors.end();
@@ -673,7 +673,7 @@ public:
         for (const auto &r : R.allHardregs)
         {
             auto reg = hardRegMap[r];
-            std::set<std::shared_ptr<Assembly::Operand>> neighbors;
+            std::set<Assembly::Operand*> neighbors;
             for (const auto &r2 : R.allHardregs)
             {
                 if (r2 != r)
@@ -696,18 +696,18 @@ public:
     // and some operands e.g. constants, pseudos with static storage duration, and regs of the wrong type) should be excluded
     std::vector<Node> getPseudoNodes(
         const std::set<std::string> &aliasedPseudos,
-        const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs,
+        const std::vector<Assembly::Instruction*> &instrs,
         AssemblySymbols::AsmSymbolTable &asmSymbol)
     {
         using namespace Assembly;
         std::vector<Node> result;
 
         // Helper: check if operand is a pseudo we want
-        auto isPseudo = [&](const std::shared_ptr<Operand> &op) -> bool
+        auto isPseudo = [&](Assembly::Operand* op) -> bool
         {
             if (op->getType() == NodeType::Pseudo)
             {
-                auto p = std::dynamic_pointer_cast<Assembly::Pseudo>(op);
+                auto p = static_cast<Assembly::Pseudo*>(op);
                 return (R.pseudoIsCurrentType(p->getName()) && !asmSymbol.isStatic(p->getName()) && aliasedPseudos.find(p->getName()) == aliasedPseudos.end());
             }
             return false;
@@ -720,7 +720,7 @@ public:
             {
                 if (isPseudo(op))
                 {
-                    auto pseudo = std::dynamic_pointer_cast<Assembly::Pseudo>(op);
+                    auto pseudo = static_cast<Assembly::Pseudo*>(op);
                     auto canonPseudo = canonicalize(pseudo);
                     result.push_back(Node{canonPseudo, {}, 0.0, -1, false});
                 }
@@ -732,7 +732,7 @@ public:
     void addPseudoNodes(
         Graph &g,
         const std::set<std::string> &aliasedPseudos,
-        const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs,
+        const std::vector<Assembly::Instruction*> &instrs,
         AssemblySymbols::AsmSymbolTable &asmSymbol)
     {
         auto nds = getPseudoNodes(aliasedPseudos, instrs, asmSymbol);
@@ -743,12 +743,12 @@ public:
     }
 
     void addEdges(
-        cfg::Graph<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> &livenessCfg,
+        cfg::Graph<std::set<Assembly::Operand*>, Assembly::Instruction> &livenessCfg,
         Graph &g,
         AssemblySymbols::AsmSymbolTable &asmSymbol)
     {
         // Flatten all instrs in all basic blocks
-        std::vector<std::pair<std::set<std::shared_ptr<Assembly::Operand>>, std::shared_ptr<Assembly::Instruction>>> allInsts;
+        std::vector<std::pair<std::set<Assembly::Operand*>, Assembly::Instruction*>> allInsts;
         for (const auto &bbPair : livenessCfg.basicBlocks)
         {
             const auto &blk = bbPair.second;
@@ -760,11 +760,11 @@ public:
 
         for (const auto &instPair : allInsts)
         {
-            const std::set<std::shared_ptr<Assembly::Operand>> &liveAfterInstr = instPair.first;
-            const std::shared_ptr<Assembly::Instruction> &instr = instPair.second;
+            const std::set<Assembly::Operand*> &liveAfterInstr = instPair.first;
+            Assembly::Instruction* instr = instPair.second;
 
             // Get updatedRegs (regsWritten)
-            std::set<std::shared_ptr<Assembly::Operand>> unused, updatedRegs;
+            std::set<Assembly::Operand*> unused, updatedRegs;
             regsUsedAndWritten(instr, unused, updatedRegs, asmSymbol);
 
             // For each l in liveAfterInstr
@@ -775,7 +775,7 @@ public:
                 bool skip = false;
                 if (instr->getType() == Assembly::NodeType::Mov)
                 {
-                    auto mov = std::dynamic_pointer_cast<Assembly::Mov>(instr);
+                    auto mov = static_cast<Assembly::Mov*>(instr);
                     if (*mov->getSrc() == *l)
                     {
                         skip = true;
@@ -800,13 +800,13 @@ public:
     Graph buildInterferenceGraph(
         const std::string &fnName,
         const std::set<std::string> &aliasedPseudos,
-        const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs,
+        const std::vector<Assembly::Instruction*> &instrs,
         AssemblySymbols::AsmSymbolTable &asmSymbol,
         Settings &settings);
 
     void addSpillCosts(
         Graph &g,
-        const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs)
+        const std::vector<Assembly::Instruction*> &instrs)
     {
         // given map from pseudo names to counts, increment map entry for pseudo, or set to 1 if not already present
         // get list of all operands in the function, filter out all but pseudoregs
@@ -822,7 +822,7 @@ public:
             {
                 if (op->getType() == Assembly::NodeType::Pseudo)
                 {
-                    auto p = std::dynamic_pointer_cast<Assembly::Pseudo>(op);
+                    auto p = static_cast<Assembly::Pseudo*>(op);
                     pseudoCounts[p->getName()]++;
                 }
             }
@@ -833,7 +833,7 @@ public:
         {
             if (id->getType() == Assembly::NodeType::Pseudo)
             {
-                auto p = std::dynamic_pointer_cast<Assembly::Pseudo>(id);
+                auto p = static_cast<Assembly::Pseudo*>(id);
                 auto it = pseudoCounts.find(p->getName());
                 node.spillCost = (it != pseudoCounts.end()) ? static_cast<double>(it->second) : 0.0;
             }
@@ -841,7 +841,7 @@ public:
     }
 
     // George's coalescing test: returns true if pseudo can be safely coalesced with hardreg
-    bool georgeTest(Graph &g, const std::shared_ptr<Assembly::Operand> &hardreg, const std::shared_ptr<Assembly::Operand> &pseudo)
+    bool georgeTest(Graph &g, Assembly::Operand* hardreg, Assembly::Operand* pseudo)
     {
         // Get neighbors of the pseudo register
         Node &pseudoNode = getNodeById(g, pseudo);
@@ -856,12 +856,12 @@ public:
     }
 
     // Briggs' coalescing test: returns true if x and y can be conservatively coalesced
-    bool briggsTest(Graph &g, const std::shared_ptr<Assembly::Operand> &x, const std::shared_ptr<Assembly::Operand> &y)
+    bool briggsTest(Graph &g, Assembly::Operand* x, Assembly::Operand* y)
     {
         Node &xNode = getNodeById(g, x);
         Node &yNode = getNodeById(g, y);
         // Union of neighbors
-        std::set<std::shared_ptr<Assembly::Operand>> neighbors = xNode.neighbors;
+        std::set<Assembly::Operand*> neighbors = xNode.neighbors;
         neighbors.insert(yNode.neighbors.begin(), yNode.neighbors.end());
         int k = getK();
         int significantNeighborCount = 0;
@@ -878,7 +878,7 @@ public:
     }
 
     // Conservative coalescing test: returns true if src and dst can be safely coalesced
-    bool conservativeCoalescable(Graph &g, const std::shared_ptr<Assembly::Operand> &src, const std::shared_ptr<Assembly::Operand> &dst)
+    bool conservativeCoalescable(Graph &g, Assembly::Operand* src, Assembly::Operand* dst)
     {
         if (briggsTest(g, src, dst))
             return true;
@@ -891,7 +891,7 @@ public:
     }
 
     // Debug output for coalescing
-    void printCoalesceMsg(Settings &settings, const std::shared_ptr<Assembly::Operand> &src, const std::shared_ptr<Assembly::Operand> &dst)
+    void printCoalesceMsg(Settings &settings, Assembly::Operand* src, Assembly::Operand* dst)
     {
         auto dbg = R.debugSettings(settings);
         // If debugMsg is enabled, print coalescing info
@@ -905,15 +905,15 @@ public:
     void updateGraph(
         Graph &g,
         Settings &settings,
-        const std::shared_ptr<Assembly::Operand> &toMerge,
-        const std::shared_ptr<Assembly::Operand> &toKeep)
+        Assembly::Operand* toMerge,
+        Assembly::Operand* toKeep)
     {
         // Print debug message
         printCoalesceMsg(settings, toMerge, toKeep);
 
         // Get neighbors of toMerge
         Node &mergeNode = getNodeById(g, toMerge);
-        std::set<std::shared_ptr<Assembly::Operand>> neighbors = mergeNode.neighbors;
+        std::set<Assembly::Operand*> neighbors = mergeNode.neighbors;
 
         // For each neighbor, add edge to toKeep and remove edge to toMerge
         for (const auto &nghborId : neighbors)
@@ -928,13 +928,13 @@ public:
 
     // Coalesce pseudo registers in the interference graph based on move instructions
     // Returns the DisjointSet object for further queries
-    DisjointSet<std::shared_ptr<Assembly::Operand>> coalesce(
+    DisjointSet<Assembly::Operand*> coalesce(
         Graph &g,
-        const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs,
+        const std::vector<Assembly::Instruction*> &instrs,
         Settings &settings)
     {
         using namespace Assembly;
-        DisjointSet<std::shared_ptr<Assembly::Operand>> regSet;
+        DisjointSet<Assembly::Operand*> regSet;
 
         auto dbg = R.debugSettings(settings);
         if (dbg.debugMsg)
@@ -944,7 +944,7 @@ public:
         {
             if (instr->getType() == NodeType::Mov)
             {
-                auto mov = std::dynamic_pointer_cast<Mov>(instr);
+                auto mov = static_cast<Mov*>(instr);
                 auto src = canonicalize(mov->getSrc());
                 auto dst = canonicalize(mov->getDst());
                 auto srcRep = canonicalize(regSet.find(src));
@@ -970,30 +970,30 @@ public:
     }
 
     // Rewrite instructions using the coalesced register mapping, removing redundant moves
-    std::vector<std::shared_ptr<Assembly::Instruction>> rewriteCoalesced(
-        const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs,
-        const DisjointSet<std::shared_ptr<Assembly::Operand>> &coalescedRegs)
+    std::vector<Assembly::Instruction*> rewriteCoalesced(
+        const std::vector<Assembly::Instruction*> &instrs,
+        const DisjointSet<Assembly::Operand*> &coalescedRegs)
     {
         using namespace Assembly;
-        auto findRep = [&](const std::shared_ptr<Assembly::Operand> &op) -> std::shared_ptr<Assembly::Operand>
+        auto findRep = [&](Assembly::Operand* op) -> Assembly::Operand*
         {
             if (!op)
                 return op;
             return coalescedRegs.find(canonicalize(op));
         };
 
-        std::vector<std::shared_ptr<Assembly::Instruction>> result;
+        std::vector<Assembly::Instruction*> result;
         for (const auto &instr : instrs)
         {
             if (instr->getType() == NodeType::Mov)
             {
-                auto mov = std::dynamic_pointer_cast<Mov>(instr);
+                auto mov = static_cast<Mov*>(instr);
                 auto newSrc = findRep(canonicalize(mov->getSrc()));
                 auto newDst = findRep(canonicalize(mov->getDst()));
 
                 if (*newSrc == *newDst)
                     continue; // Remove redundant move
-                result.push_back(std::make_shared<Mov>(mov->getAsmType(), newSrc, newDst));
+                result.push_back(_arena.alloc<Mov>(mov->getAsmType(), newSrc, newDst));
             }
             else
             {
@@ -1010,11 +1010,11 @@ public:
         // k = number of hardregs
         int k = getK();
         // Stack to record prune order
-        std::vector<std::shared_ptr<Assembly::Operand>> pruneStack;
+        std::vector<Assembly::Operand*> pruneStack;
         while (true)
         {
             // Collect remaining (unpruned) nodes
-            std::vector<std::shared_ptr<Assembly::Operand>> remaining;
+            std::vector<Assembly::Operand*> remaining;
             for (const auto &[id, node] : g)
             {
                 if (!node.pruned)
@@ -1027,7 +1027,7 @@ public:
             }
 
             // Helper: check if a node is pruned
-            auto notPruned = [&](const std::shared_ptr<Assembly::Operand> &id)
+            auto notPruned = [&](Assembly::Operand* id)
             {
                 auto it = g.find(id);
                 return it != g.end() && !it->second.pruned;
@@ -1046,7 +1046,7 @@ public:
             };
 
             // Find next node to prune: first with degree < k, else spill candidate
-            std::optional<std::shared_ptr<Assembly::Operand>> nextId;
+            std::optional<Assembly::Operand*> nextId;
             bool foundLowDegree = false;
             for (const auto &id : remaining)
             {
@@ -1128,7 +1128,7 @@ public:
             int chosenColor = -1;
             if ((*it)->getType() == Assembly::NodeType::Reg)
             {
-                auto r = std::dynamic_pointer_cast<Assembly::Reg>(*it);
+                auto r = static_cast<Assembly::Reg*>(*it);
                 auto csIter = std::find(R.callerSavedRegs.begin(), R.callerSavedRegs.end(), r->getName());
                 if (csIter == R.callerSavedRegs.end())
                 {
@@ -1147,27 +1147,27 @@ public:
         }
     }
 
-    std::map<std::string, std::shared_ptr<Assembly::Reg>> makeRegisterMap(
+    std::map<std::string, Assembly::Reg*> makeRegisterMap(
         Graph &g,
         const std::string &fnName,
         AssemblySymbols::AsmSymbolTable &asmSymbol)
     {
         // Step 1: Build map from color indices to hardregs in a fixed order
-        std::map<int, std::shared_ptr<Assembly::Reg>> colorToReg;
+        std::map<int, Assembly::Reg*> colorToReg;
         int k = getK();
         for (int i = 0; i < k; ++i)
         {
-            colorToReg.insert_or_assign(i, std::make_shared<Assembly::Reg>(R.allHardregs[i]));
+            colorToReg.insert_or_assign(i, _arena.alloc<Assembly::Reg>(R.allHardregs[i]));
         }
 
         // Step 2: Build map from pseudoregisters to hardregs, and track used callee-saved regs
         std::set<Assembly::RegName> usedCalleeSaved;
-        std::map<std::string, std::shared_ptr<Assembly::Reg>> pseudoToRegMap;
+        std::map<std::string, Assembly::Reg*> pseudoToRegMap;
         for (const auto &[id, node] : g)
         {
             if (id->getType() == Assembly::NodeType::Pseudo && node.color != -1)
             {
-                auto p = std::dynamic_pointer_cast<Assembly::Pseudo>(id);
+                auto p = static_cast<Assembly::Pseudo*>(id);
                 auto it = colorToReg.find(node.color);
                 if (it != colorToReg.end())
                 {
@@ -1188,20 +1188,20 @@ public:
         return pseudoToRegMap;
     }
 
-    std::vector<std::shared_ptr<Assembly::Instruction>> replacePseudoRegs(
-        const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs,
-        const std::map<std::string, std::shared_ptr<Assembly::Reg>> &pseudoToRegMap)
+    std::vector<Assembly::Instruction*> replacePseudoRegs(
+        const std::vector<Assembly::Instruction*> &instrs,
+        const std::map<std::string, Assembly::Reg*> &pseudoToRegMap)
     {
         // Replace pseudoregister w/ corresponding hardreg. If operand isn't a pseudo or isn't colored, don't replace it.
 
-        auto f = [&](const std::shared_ptr<Assembly::Operand> &op) -> std::shared_ptr<Assembly::Operand>
+        auto f = [&](Assembly::Operand* op) -> Assembly::Operand*
         {
             using namespace Assembly;
             if (!op)
                 return op;
             if (op->getType() == NodeType::Pseudo)
             {
-                auto p = std::dynamic_pointer_cast<Pseudo>(op);
+                auto p = static_cast<Pseudo*>(op);
                 if (p)
                 {
                     auto it = pseudoToRegMap.find(p->getName());
@@ -1214,7 +1214,7 @@ public:
             return op;
         };
 
-        std::vector<std::shared_ptr<Assembly::Instruction>> replaced;
+        std::vector<Assembly::Instruction*> replaced;
         for (const auto &instr : instrs)
         {
             replaced.push_back(replaceOps(f, instr));
@@ -1222,10 +1222,10 @@ public:
         return cleanupMovs(replaced);
     }
 
-    std::vector<std::shared_ptr<Assembly::Instruction>> allocate(
+    std::vector<Assembly::Instruction*> allocate(
         const std::string &fnName,
         const std::set<std::string> &aliasedPseudos,
-        const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs,
+        const std::vector<Assembly::Instruction*> &instrs,
         AssemblySymbols::AsmSymbolTable &asmSymbol,
         Settings &settings);
 
@@ -1282,13 +1282,13 @@ public:
         }
     };
 
-    std::shared_ptr<Assembly::Operand> canonicalize(const std::shared_ptr<Assembly::Operand> &op) const
+    Assembly::Operand* canonicalize(Assembly::Operand* op) const
     {
         if (!op)
             return op;
         if (op->getType() == Assembly::NodeType::Pseudo)
         {
-            auto p = std::dynamic_pointer_cast<Assembly::Pseudo>(op);
+            auto p = static_cast<Assembly::Pseudo*>(op);
             auto it = pseudoMap.find(p->getName());
             if (it != pseudoMap.end())
             {
@@ -1297,7 +1297,7 @@ public:
         }
         else if (op->getType() == Assembly::NodeType::Reg)
         {
-            auto r = std::dynamic_pointer_cast<Assembly::Reg>(op);
+            auto r = static_cast<Assembly::Reg*>(op);
             auto it = hardRegMap.find(r->getName());
             if (it != hardRegMap.end())
                 return it->second;
@@ -1308,26 +1308,29 @@ public:
 private:
     RegType R;
     // Canonical map for pseudos
-    std::map<std::string, std::shared_ptr<Assembly::Pseudo>> pseudoMap;
+    std::map<std::string, Assembly::Pseudo*> pseudoMap;
     // Canonical map for hardregs
-    std::map<Assembly::RegName, std::shared_ptr<Assembly::Reg>> hardRegMap;
+    std::map<Assembly::RegName, Assembly::Reg*> hardRegMap;
+    ArenaAllocator& _arena;
 };
 
 class LivenessAnalysis
 {
 public:
     // Canonical maps for operands
-    const std::map<std::string, std::shared_ptr<Assembly::Pseudo>> *pseudoMapPtr = nullptr;
-    const std::map<Assembly::RegName, std::shared_ptr<Assembly::Reg>> *hardregMapPtr = nullptr;
+    const std::map<std::string, Assembly::Pseudo*> *pseudoMapPtr = nullptr;
+    const std::map<Assembly::RegName, Assembly::Reg*> *hardregMapPtr = nullptr;
+    ArenaAllocator& _arena;
 
-    LivenessAnalysis() = default;
-    LivenessAnalysis(const std::map<std::string, std::shared_ptr<Assembly::Pseudo>> &pseudoMap,
-                     const std::map<Assembly::RegName, std::shared_ptr<Assembly::Reg>> &hardRegMap)
-        : pseudoMapPtr(&pseudoMap), hardregMapPtr(&hardRegMap) {}
+    LivenessAnalysis(ArenaAllocator& arena) : _arena(arena) {}
+    LivenessAnalysis(const std::map<std::string, Assembly::Pseudo*> &pseudoMap,
+                     const std::map<Assembly::RegName, Assembly::Reg*> &hardRegMap,
+                     ArenaAllocator& arena)
+        : pseudoMapPtr(&pseudoMap), hardregMapPtr(&hardRegMap), _arena(arena) {}
 
     // Debug print function for CFG (optional, can be disabled via settings)
     static void debugPrintCfg(const std::string &extraTag,
-                              const cfg::Graph<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> &cfg,
+                              const cfg::Graph<std::set<Assembly::Operand*>, Assembly::Instruction> &cfg,
                               const RegAllocImpl::RegType &R,
                               Settings &settings)
     {
@@ -1349,15 +1352,15 @@ public:
     }
 
     // Meet function: computes live-out set for a block
-    std::set<std::shared_ptr<Assembly::Operand>> meet(
-        const cfg::Graph<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> &cfg,
-        const cfg::BasicBlock<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> &block,
+    std::set<Assembly::Operand*> meet(
+        const cfg::Graph<std::set<Assembly::Operand*>, Assembly::Instruction> &cfg,
+        const cfg::BasicBlock<std::set<Assembly::Operand*>, Assembly::Instruction> &block,
         const RegAllocImpl::RegType &R,
         const std::string &funName,
         AssemblySymbols::AsmSymbolTable &asmSymbol)
     {
         // Compute live-at-exit (return registers)
-        std::set<std::shared_ptr<Assembly::Operand>> liveAtExit;
+        std::set<Assembly::Operand*> liveAtExit;
         {
             // Get all return regs for this function
             std::vector<Assembly::RegName> retRegs = asmSymbol.returnRegsUsed(funName);
@@ -1368,12 +1371,12 @@ public:
                     if (hardregMapPtr && hardregMapPtr->count(r))
                         liveAtExit.insert(hardregMapPtr->at(r));
                     else
-                        liveAtExit.insert(std::make_shared<Assembly::Reg>(r));
+                        liveAtExit.insert(_arena.alloc<Assembly::Reg>(r));
                 }
             }
         }
 
-        std::set<std::shared_ptr<Assembly::Operand>> result;
+        std::set<Assembly::Operand*> result;
         for (const auto &succ : block.succs)
         {
             if (succ.kind == cfg::NodeID::Kind::Entry)
@@ -1400,32 +1403,32 @@ public:
     }
 
     // Transfer function: computes live-in for each instruction in a block
-    cfg::BasicBlock<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction>
-    transfer(const cfg::BasicBlock<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> &block,
-             const std::set<std::shared_ptr<Assembly::Operand>> &endLiveRegs,
+    cfg::BasicBlock<std::set<Assembly::Operand*>, Assembly::Instruction>
+    transfer(const cfg::BasicBlock<std::set<Assembly::Operand*>, Assembly::Instruction> &block,
+             const std::set<Assembly::Operand*> &endLiveRegs,
              const RegAllocImpl::RegType &R,
              AssemblySymbols::AsmSymbolTable &asmSymbol)
     {
         // Process instrs in reverse
-        std::vector<std::pair<std::set<std::shared_ptr<Assembly::Operand>>, std::shared_ptr<Assembly::Instruction>>> annotatedInstrs;
-        std::set<std::shared_ptr<Assembly::Operand>> currentLive;
+        std::vector<std::pair<std::set<Assembly::Operand*>, Assembly::Instruction*>> annotatedInstrs;
+        std::set<Assembly::Operand*> currentLive;
         for (const auto &op : endLiveRegs)
             currentLive.insert(canonicalizeOperand(op));
         for (auto it = block.instructions.rbegin(); it != block.instructions.rend(); ++it)
         {
             const auto &instr = it->second;
-            std::set<std::shared_ptr<Assembly::Operand>> regsUsed, regsWritten;
-            RegAllocImpl(R).regsUsedAndWritten(instr, regsUsed, regsWritten, asmSymbol);
+            std::set<Assembly::Operand*> regsUsed, regsWritten;
+            RegAllocImpl(R, _arena).regsUsedAndWritten(instr, regsUsed, regsWritten, asmSymbol);
 
             // Canonicalize used/written operands
-            std::set<std::shared_ptr<Assembly::Operand>> regsUsedCanocalized, regsWrittenCanocalized;
+            std::set<Assembly::Operand*> regsUsedCanocalized, regsWrittenCanocalized;
             for (const auto &op : regsUsed)
                 regsUsedCanocalized.insert(canonicalizeOperand(op));
             for (const auto &op : regsWritten)
                 regsWrittenCanocalized.insert(canonicalizeOperand(op));
 
             // Remove killed regs, add used regs
-            std::set<std::shared_ptr<Assembly::Operand>> withoutKilled;
+            std::set<Assembly::Operand*> withoutKilled;
             for (const auto &op : currentLive)
             {
                 if (regsWrittenCanocalized.find(op) == regsWrittenCanocalized.end())
@@ -1433,14 +1436,14 @@ public:
                     withoutKilled.insert(op);
                 }
             }
-            std::set<std::shared_ptr<Assembly::Operand>> newLive = withoutKilled;
+            std::set<Assembly::Operand*> newLive = withoutKilled;
             for (const auto &op : regsUsedCanocalized)
             {
                 newLive.insert(op);
             }
 
             // Always canonicalize before storing in annotatedInstrs
-            std::set<std::shared_ptr<Assembly::Operand>> canonicalCurrentLive;
+            std::set<Assembly::Operand*> canonicalCurrentLive;
             for (const auto &op : currentLive)
                 canonicalCurrentLive.insert(canonicalizeOperand(op));
             annotatedInstrs.push_back({canonicalCurrentLive, instr});
@@ -1450,10 +1453,10 @@ public:
         std::reverse(annotatedInstrs.begin(), annotatedInstrs.end());
 
         // Build new block
-        cfg::BasicBlock<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> newBlk = block;
+        cfg::BasicBlock<std::set<Assembly::Operand*>, Assembly::Instruction> newBlk = block;
         newBlk.instructions = annotatedInstrs;
         // Always canonicalize before storing in block value
-        std::set<std::shared_ptr<Assembly::Operand>> canonicalFinalLive;
+        std::set<Assembly::Operand*> canonicalFinalLive;
         for (const auto &op : currentLive)
             canonicalFinalLive.insert(canonicalizeOperand(op));
         newBlk.value = canonicalFinalLive;
@@ -1461,47 +1464,47 @@ public:
     }
 
     // Analyze function: runs the backward dataflow analysis
-    cfg::Graph<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction>
+    cfg::Graph<std::set<Assembly::Operand*>, Assembly::Instruction>
     analyze(const std::string &funName,
             const RegAllocImpl::RegType &R,
             AssemblySymbols::AsmSymbolTable &asmSymbol,
             cfg::Graph<std::monostate, Assembly::Instruction> &cfg,
             Settings &settings)
     {
-        auto debugPrinter = [&](const cfg::Graph<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> &g)
+        auto debugPrinter = [&](const cfg::Graph<std::set<Assembly::Operand*>, Assembly::Instruction> &g)
         {
             debugPrintCfg("in_progress", g, R, settings);
         };
-        auto meetFn = [&](const cfg::Graph<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> &g,
-                          const cfg::BasicBlock<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> &blk) -> std::set<std::shared_ptr<Assembly::Operand>>
+        auto meetFn = [&](const cfg::Graph<std::set<Assembly::Operand*>, Assembly::Instruction> &g,
+                          const cfg::BasicBlock<std::set<Assembly::Operand*>, Assembly::Instruction> &blk) -> std::set<Assembly::Operand*>
         {
             return this->meet(g, blk, R, funName, asmSymbol);
         };
-        auto transferFn = [&](const cfg::BasicBlock<std::set<std::shared_ptr<Assembly::Operand>>, Assembly::Instruction> &blk,
-                              const std::set<std::shared_ptr<Assembly::Operand>> &endLiveRegs)
+        auto transferFn = [&](const cfg::BasicBlock<std::set<Assembly::Operand*>, Assembly::Instruction> &blk,
+                              const std::set<Assembly::Operand*> &endLiveRegs)
         {
             return this->transfer(blk, endLiveRegs, R, asmSymbol);
         };
-        auto result = BackwardDataflow::analyze<std::shared_ptr<Assembly::Operand>, Assembly::Instruction>(
+        auto result = BackwardDataflow::analyze<Assembly::Operand*, Assembly::Instruction>(
             debugPrinter, meetFn, transferFn, cfg);
         return result;
     }
 
 private:
-    std::shared_ptr<Assembly::Operand> canonicalizeOperand(const std::shared_ptr<Assembly::Operand> &op) const
+    Assembly::Operand* canonicalizeOperand(Assembly::Operand* op) const
     {
         if (!op)
             return op;
         if (pseudoMapPtr && op->getType() == Assembly::NodeType::Pseudo)
         {
-            auto p = std::dynamic_pointer_cast<Assembly::Pseudo>(op);
+            auto p = static_cast<Assembly::Pseudo*>(op);
             auto it = pseudoMapPtr->find(p->getName());
             if (it != pseudoMapPtr->end())
                 return it->second;
         }
         else if (hardregMapPtr && op->getType() == Assembly::NodeType::Reg)
         {
-            auto r = std::dynamic_pointer_cast<Assembly::Reg>(op);
+            auto r = static_cast<Assembly::Reg*>(op);
             auto it = hardregMapPtr->find(r->getName());
             if (it != hardregMapPtr->end())
                 return it->second;
@@ -1519,7 +1522,7 @@ public:
                            const std::string &endGraph,
                            std::function<void(std::ofstream &, const std::string &, const std::string &)> edgePrinter,
                            std::function<void(const std::string &)> postProcessor,
-                           const std::map<std::shared_ptr<Assembly::Operand>, RegAllocImpl::Node> &g)
+                           const std::map<Assembly::Operand*, RegAllocImpl::Node> &g)
     {
         std::ofstream out(filename);
         if (!out.is_open())
@@ -1547,7 +1550,7 @@ public:
     }
 
     // Dump as Graphviz DOT file and optionally convert to PNG
-    static void dumpGraphviz(const std::string &basename, const std::map<std::shared_ptr<Assembly::Operand>, RegAllocImpl::Node> &g, bool doGraphviz = true)
+    static void dumpGraphviz(const std::string &basename, const std::map<Assembly::Operand*, RegAllocImpl::Node> &g, bool doGraphviz = true)
     {
         std::cout << "dumpGraphviz\n";
         if (!doGraphviz)
@@ -1573,7 +1576,7 @@ public:
     }
 
     // Dump as ncol format
-    static void dumpNCol(const std::string &basename, const std::map<std::shared_ptr<Assembly::Operand>, RegAllocImpl::Node> &g, bool doNcol = true)
+    static void dumpNCol(const std::string &basename, const std::map<Assembly::Operand*, RegAllocImpl::Node> &g, bool doNcol = true)
     {
         std::cout << "dumpNCol\n";
         if (!doNcol)
@@ -1591,14 +1594,14 @@ public:
 RegAllocImpl::Graph RegAllocImpl::buildInterferenceGraph(
     const std::string &fnName,
     const std::set<std::string> &aliasedPseudos,
-    const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs,
+    const std::vector<Assembly::Instruction*> &instrs,
     AssemblySymbols::AsmSymbolTable &asmSymbol,
     Settings &settings)
 {
     Graph graph = mkBaseGraph();
     addPseudoNodes(graph, aliasedPseudos, instrs, asmSymbol);
     auto cfgGraph = cfg::instructionsToCFG(fnName, instrs);
-    LivenessAnalysis liveness(pseudoMap, hardRegMap);
+    LivenessAnalysis liveness(pseudoMap, hardRegMap, _arena);
     auto livenessCfg = liveness.analyze(fnName, R, asmSymbol, cfgGraph, settings);
     LivenessAnalysis::debugPrintCfg("annotated", livenessCfg, R, settings);
     addEdges(livenessCfg, graph, asmSymbol);
@@ -1606,10 +1609,10 @@ RegAllocImpl::Graph RegAllocImpl::buildInterferenceGraph(
     return graph;
 }
 
-std::vector<std::shared_ptr<Assembly::Instruction>> RegAllocImpl::allocate(
+std::vector<Assembly::Instruction*> RegAllocImpl::allocate(
     const std::string &fnName,
     const std::set<std::string> &aliasedPseudos,
-    const std::vector<std::shared_ptr<Assembly::Instruction>> &instrs,
+    const std::vector<Assembly::Instruction*> &instrs,
     AssemblySymbols::AsmSymbolTable &asmSymbol,
     Settings &settings)
 {
@@ -1643,35 +1646,36 @@ std::vector<std::shared_ptr<Assembly::Instruction>> RegAllocImpl::allocate(
     return result;
 }
 
-std::shared_ptr<Assembly::Program>
+Assembly::Program*
 allocateRegisters(
     const std::set<std::string> &aliasedPseudos,
-    const std::shared_ptr<Assembly::Program> &program,
+    Assembly::Program* program,
     AssemblySymbols::AsmSymbolTable &asmSymbol,
-    Settings &settings)
+    Settings &settings,
+    ArenaAllocator& arena)
 {
     if (!program)
         return nullptr;
-    std::vector<std::shared_ptr<Assembly::TopLevel>> newTls;
+    std::vector<Assembly::TopLevel*> newTls;
     for (const auto &tl : program->getTopLevels())
     {
         if (tl->getType() == Assembly::NodeType::Function)
         {
-            auto fn = std::static_pointer_cast<Assembly::Function>(tl);
+            auto fn = static_cast<Assembly::Function*>(tl);
             const std::string &fnName = fn->getName();
 
             // Canonical maps for all hardregs (GP and XMM)
-            std::map<Assembly::RegName, std::shared_ptr<Assembly::Reg>> canonicalHardregsMap;
+            std::map<Assembly::RegName, Assembly::Reg*> canonicalHardregsMap;
             for (const auto &r : RegAllocImpl::GPType::allHardregs())
             {
-                canonicalHardregsMap[r] = std::make_shared<Assembly::Reg>(r);
+                canonicalHardregsMap[r] = arena.alloc<Assembly::Reg>(r);
             }
             for (const auto &r : RegAllocImpl::XMMType::allHardregs())
             {
-                canonicalHardregsMap[r] = std::make_shared<Assembly::Reg>(r);
+                canonicalHardregsMap[r] = arena.alloc<Assembly::Reg>(r);
             }
 
-            std::map<std::string, std::shared_ptr<Assembly::Pseudo>> canonicalPseudoMap;
+            std::map<std::string, Assembly::Pseudo*> canonicalPseudoMap;
             for (const auto &instr : fn->getInstructions())
             {
                 auto ops = RegAllocImpl::getOperandsStatic(instr);
@@ -1679,7 +1683,7 @@ allocateRegisters(
                 {
                     if (op && op->getType() == Assembly::NodeType::Pseudo)
                     {
-                        auto p = std::dynamic_pointer_cast<Assembly::Pseudo>(op);
+                        auto p = static_cast<Assembly::Pseudo*>(op);
                         if (p && canonicalPseudoMap.find(p->getName()) == canonicalPseudoMap.end())
                         {
                             canonicalPseudoMap[p->getName()] = p;
@@ -1697,7 +1701,7 @@ allocateRegisters(
                 [](Settings &settings)
                 { return RegAllocImpl::GPType::debugSettings(settings); }};
 
-            RegAllocImpl gpAlloc{gpRegType, canonicalPseudoMap, canonicalHardregsMap};
+            RegAllocImpl gpAlloc{gpRegType, canonicalPseudoMap, canonicalHardregsMap, arena};
 
             RegAllocImpl::RegType xmmRegType{
                 "xmm",
@@ -1708,11 +1712,11 @@ allocateRegisters(
                 [](Settings &settings)
                 { return RegAllocImpl::XMMType::debugSettings(settings); }};
 
-            RegAllocImpl xmmAlloc{xmmRegType, canonicalPseudoMap, canonicalHardregsMap};
+            RegAllocImpl xmmAlloc{xmmRegType, canonicalPseudoMap, canonicalHardregsMap, arena};
 
             auto gpAllocated = gpAlloc.allocate(fnName, aliasedPseudos, fn->getInstructions(), asmSymbol, settings);
             auto xmmAllocated = xmmAlloc.allocate(fnName, aliasedPseudos, gpAllocated, asmSymbol, settings);
-            auto newFn = std::make_shared<Assembly::Function>(fnName, fn->isGlobal(), xmmAllocated);
+            auto newFn = arena.alloc<Assembly::Function>(fnName, fn->isGlobal(), xmmAllocated);
             newTls.push_back(newFn);
         }
         else
@@ -1720,5 +1724,5 @@ allocateRegisters(
             newTls.push_back(tl);
         }
     }
-    return std::make_shared<Assembly::Program>(newTls);
+    return arena.alloc<Assembly::Program>(newTls);
 }

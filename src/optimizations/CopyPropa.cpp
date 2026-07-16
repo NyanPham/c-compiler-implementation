@@ -34,13 +34,13 @@ namespace CopyPropa
     }
 
     // Helper: equality for TACKY::Val
-    static bool eqVal(const std::shared_ptr<TACKY::Val> &a, const std::shared_ptr<TACKY::Val> &b)
+    static bool eqVal(TACKY::Val *a, TACKY::Val *b)
     {
         return *a == *b;
     }
 
     // Helper: same type or same signedness
-    static bool sameType(const std::shared_ptr<TACKY::Val> &v1, const std::shared_ptr<TACKY::Val> &v2, const Symbols::SymbolTable &symbolTable)
+    static bool sameType(TACKY::Val *v1, TACKY::Val *v2, const Symbols::SymbolTable &symbolTable)
     {
         auto t1 = TACKY::typeOfVal(v1, symbolTable);
         auto t2 = TACKY::typeOfVal(v2, symbolTable);
@@ -48,20 +48,20 @@ namespace CopyPropa
     }
 
     // Helper: is variable aliased
-    static bool varIsAliased(const std::set<std::string> &aliasedVars, const std::shared_ptr<TACKY::Val> &v, const Symbols::SymbolTable &symbolTable)
+    static bool varIsAliased(const std::set<std::string> &aliasedVars, TACKY::Val *v, const Symbols::SymbolTable &symbolTable)
     {
         if (v->getType() == TACKY::NodeType::Constant)
             return false;
         if (v->getType() == TACKY::NodeType::Var)
         {
-            auto name = std::static_pointer_cast<TACKY::Var>(v)->getName();
+            auto name = static_cast<TACKY::Var *>(v)->getName();
             return aliasedVars.count(name) > 0 || OptimizeUtils::isStatic(name, symbolTable);
         }
         return false;
     }
 
     // Remove all copies that involve the updated value
-    static ReachingCopies filterUpdated(const ReachingCopies &copies, const std::shared_ptr<TACKY::Val> &updated)
+    static ReachingCopies filterUpdated(const ReachingCopies &copies, TACKY::Val *updated)
     {
         ReachingCopies filtered;
         for (const auto &cp : copies)
@@ -73,7 +73,7 @@ namespace CopyPropa
     }
 
     // Transfer function: annotate each instruction with reaching copies before it
-    static std::pair<ReachingCopies, std::vector<std::pair<ReachingCopies, std::shared_ptr<TACKY::Instruction>>>>
+    static std::pair<ReachingCopies, std::vector<std::pair<ReachingCopies, TACKY::Instruction *>>>
     transfer(
         const std::set<std::string> &aliasedVars,
         const cfg::BasicBlock<ReachingCopies, TACKY::Instruction> &block,
@@ -81,7 +81,7 @@ namespace CopyPropa
         const Symbols::SymbolTable &symbolTable)
     {
         ReachingCopies current = initialReachingCopies;
-        std::vector<std::pair<ReachingCopies, std::shared_ptr<TACKY::Instruction>>> annotated_instructions;
+        std::vector<std::pair<ReachingCopies, TACKY::Instruction *>> annotated_instructions;
 
         for (const auto &instr_pair : block.instructions)
         {
@@ -93,7 +93,7 @@ namespace CopyPropa
             {
             case TACKY::NodeType::Copy:
             {
-                auto copy = std::static_pointer_cast<TACKY::Copy>(instr);
+                auto copy = static_cast<TACKY::Copy *>(instr);
                 auto src = copy->getSrc();
                 auto dst = copy->getDst();
                 Copy cp{src, dst};
@@ -115,11 +115,11 @@ namespace CopyPropa
             }
             case TACKY::NodeType::FunCall:
             {
-                auto fun = std::static_pointer_cast<TACKY::FunCall>(instr);
+                auto fun = static_cast<TACKY::FunCall *>(instr);
                 ReachingCopies copies = current;
-                if (fun->getOptDst())
+                if (fun->getDst() != nullptr)
                 {
-                    copies = filterUpdated(copies, fun->getOptDst().value());
+                    copies = filterUpdated(copies, fun->getDst());
                 }
                 // Remove copies that are aliased
                 ReachingCopies filtered;
@@ -145,8 +145,8 @@ namespace CopyPropa
             default:
             {
                 auto dst = OptimizeUtils::getDst(instr);
-                if (dst)
-                    current = filterUpdated(current, *dst);
+                if (dst.has_value())
+                    current = filterUpdated(current, dst.value());
                 break;
             }
             }
@@ -184,7 +184,7 @@ namespace CopyPropa
         {
             if (instr->getType() == TACKY::NodeType::Copy)
             {
-                auto copy = std::static_pointer_cast<TACKY::Copy>(instr);
+                auto copy = static_cast<TACKY::Copy *>(instr);
                 if (sameType(copy->getSrc(), copy->getDst(), symbolTable))
                 {
                     result.insert(Copy{copy->getSrc(), copy->getDst()});
@@ -281,14 +281,14 @@ namespace CopyPropa
     }
 
     // Rewriting instructions with copy propagation
-    static std::optional<std::pair<ReachingCopies, std::shared_ptr<TACKY::Instruction>>>
-    rewriteInstruction(const std::pair<ReachingCopies, std::shared_ptr<TACKY::Instruction>> &instr_pair)
+    static TACKY::Instruction *
+    rewriteInstruction(const std::pair<ReachingCopies, TACKY::Instruction *> &instr_pair, ArenaAllocator &arena)
     {
         const auto &reaching_copies = instr_pair.first;
         const auto &instr = instr_pair.second;
 
         // Helper to replace a Val with its reaching copy source if available
-        auto replace = [&](const std::shared_ptr<TACKY::Val> &op) -> std::shared_ptr<TACKY::Val>
+        auto replace = [&](TACKY::Val *op) -> TACKY::Val *
         {
             if (op->getType() == TACKY::NodeType::Constant)
                 return op;
@@ -306,19 +306,19 @@ namespace CopyPropa
         // Remove useless copies
         if (instr->getType() == TACKY::NodeType::Copy)
         {
-            auto copy = std::static_pointer_cast<TACKY::Copy>(instr);
+            auto copy = static_cast<TACKY::Copy *>(instr);
             Copy cp{copy->getSrc(), copy->getDst()};
             Copy reverse_cp{copy->getDst(), copy->getSrc()};
             if (reaching_copies.count(cp) || reaching_copies.count(reverse_cp))
             {
-                return std::nullopt;
+                return nullptr;
             }
             // Replace src if possible
             auto new_src = replace(copy->getSrc());
             if (new_src != copy->getSrc())
             {
-                auto new_copy = std::make_shared<TACKY::Copy>(new_src, copy->getDst());
-                return std::make_pair(reaching_copies, new_copy);
+                auto new_copy = arena.alloc<TACKY::Copy>(new_src, copy->getDst());
+                return new_copy;
             }
         }
 
@@ -327,69 +327,69 @@ namespace CopyPropa
         {
         case TACKY::NodeType::Unary:
         {
-            auto unary = std::static_pointer_cast<TACKY::Unary>(instr);
+            auto unary = static_cast<TACKY::Unary *>(instr);
             auto new_src = replace(unary->getSrc());
             if (new_src != unary->getSrc())
             {
-                auto new_unary = std::make_shared<TACKY::Unary>(unary->getOp(), new_src, unary->getDst());
-                return std::make_pair(reaching_copies, new_unary);
+                auto new_unary = arena.alloc<TACKY::Unary>(unary->getOp(), new_src, unary->getDst());
+                return new_unary;
             }
             break;
         }
         case TACKY::NodeType::Binary:
         {
-            auto binary = std::static_pointer_cast<TACKY::Binary>(instr);
+            auto binary = static_cast<TACKY::Binary *>(instr);
             auto new_src1 = replace(binary->getSrc1());
             auto new_src2 = replace(binary->getSrc2());
             if (new_src1 != binary->getSrc1() || new_src2 != binary->getSrc2())
             {
-                auto new_binary = std::make_shared<TACKY::Binary>(binary->getOp(), new_src1, new_src2, binary->getDst());
-                return std::make_pair(reaching_copies, new_binary);
+                auto new_binary = arena.alloc<TACKY::Binary>(binary->getOp(), new_src1, new_src2, binary->getDst());
+                return new_binary;
             }
             break;
         }
         case TACKY::NodeType::Return:
         {
-            auto ret = std::static_pointer_cast<TACKY::Return>(instr);
-            if (ret->getOptValue())
+            auto ret = static_cast<TACKY::Return *>(instr);
+            if (ret->getValue() != nullptr)
             {
-                auto new_val = replace(ret->getOptValue().value());
-                if (new_val != ret->getOptValue().value())
+                auto new_val = replace(ret->getValue());
+                if (new_val != ret->getValue())
                 {
-                    auto new_ret = std::make_shared<TACKY::Return>(new_val);
-                    return std::make_pair(reaching_copies, new_ret);
+                    auto new_ret = arena.alloc<TACKY::Return>(new_val);
+                    return new_ret;
                 }
             }
             break;
         }
         case TACKY::NodeType::JumpIfZero:
         {
-            auto jz = std::static_pointer_cast<TACKY::JumpIfZero>(instr);
+            auto jz = static_cast<TACKY::JumpIfZero *>(instr);
             auto new_cond = replace(jz->getCond());
             if (new_cond != jz->getCond())
             {
-                auto new_jz = std::make_shared<TACKY::JumpIfZero>(new_cond, jz->getTarget());
-                return std::make_pair(reaching_copies, new_jz);
+                auto new_jz = arena.alloc<TACKY::JumpIfZero>(new_cond, jz->getTarget());
+                return new_jz;
             }
             break;
         }
         case TACKY::NodeType::JumpIfNotZero:
         {
-            auto jnz = std::static_pointer_cast<TACKY::JumpIfNotZero>(instr);
+            auto jnz = static_cast<TACKY::JumpIfNotZero *>(instr);
             auto new_cond = replace(jnz->getCond());
             if (new_cond != jnz->getCond())
             {
-                auto new_jnz = std::make_shared<TACKY::JumpIfNotZero>(new_cond, jnz->getTarget());
-                return std::make_pair(reaching_copies, new_jnz);
+                auto new_jnz = arena.alloc<TACKY::JumpIfNotZero>(new_cond, jnz->getTarget());
+                return new_jnz;
             }
             break;
         }
         case TACKY::NodeType::FunCall:
         {
-            auto fun = std::static_pointer_cast<TACKY::FunCall>(instr);
-            std::vector<std::shared_ptr<TACKY::Val>> new_args;
+            auto fun = static_cast<TACKY::FunCall *>(instr);
+            std::vector<TACKY::Val *> new_args;
             bool changed = false;
-            for (const auto &arg : fun->getArgs())
+            for (auto arg : fun->getArgs())
             {
                 auto new_arg = replace(arg);
                 if (new_arg != arg)
@@ -398,147 +398,148 @@ namespace CopyPropa
             }
             if (changed)
             {
-                auto new_fun = std::make_shared<TACKY::FunCall>(fun->getFnName(), new_args, fun->getOptDst());
-                return std::make_pair(reaching_copies, new_fun);
+                auto new_fun = arena.alloc<TACKY::FunCall>(fun->getFnName(), new_args, fun->getDst());
+                return new_fun;
             }
             break;
         }
         case TACKY::NodeType::SignExtend:
         {
-            auto sx = std::static_pointer_cast<TACKY::SignExtend>(instr);
+            auto sx = static_cast<TACKY::SignExtend *>(instr);
             auto new_src = replace(sx->getSrc());
             if (new_src != sx->getSrc())
             {
-                auto new_sx = std::make_shared<TACKY::SignExtend>(new_src, sx->getDst());
-                return std::make_pair(reaching_copies, new_sx);
+                auto new_sx = arena.alloc<TACKY::SignExtend>(new_src, sx->getDst());
+                return new_sx;
             }
             break;
         }
         case TACKY::NodeType::ZeroExtend:
         {
-            auto zx = std::static_pointer_cast<TACKY::ZeroExtend>(instr);
+            auto zx = static_cast<TACKY::ZeroExtend *>(instr);
             auto new_src = replace(zx->getSrc());
             if (new_src != zx->getSrc())
             {
-                auto new_zx = std::make_shared<TACKY::ZeroExtend>(new_src, zx->getDst());
-                return std::make_pair(reaching_copies, new_zx);
+                auto new_zx = arena.alloc<TACKY::ZeroExtend>(new_src, zx->getDst());
+                return new_zx;
             }
             break;
         }
         case TACKY::NodeType::DoubleToInt:
         {
-            auto d2i = std::static_pointer_cast<TACKY::DoubleToInt>(instr);
+            auto d2i = static_cast<TACKY::DoubleToInt *>(instr);
             auto new_src = replace(d2i->getSrc());
             if (new_src != d2i->getSrc())
             {
-                auto new_d2i = std::make_shared<TACKY::DoubleToInt>(new_src, d2i->getDst());
-                return std::make_pair(reaching_copies, new_d2i);
+                auto new_d2i = arena.alloc<TACKY::DoubleToInt>(new_src, d2i->getDst());
+                return new_d2i;
             }
             break;
         }
         case TACKY::NodeType::IntToDouble:
         {
-            auto i2d = std::static_pointer_cast<TACKY::IntToDouble>(instr);
+            auto i2d = static_cast<TACKY::IntToDouble *>(instr);
             auto new_src = replace(i2d->getSrc());
             if (new_src != i2d->getSrc())
             {
-                auto new_i2d = std::make_shared<TACKY::IntToDouble>(new_src, i2d->getDst());
-                return std::make_pair(reaching_copies, new_i2d);
+                auto new_i2d = arena.alloc<TACKY::IntToDouble>(new_src, i2d->getDst());
+                return new_i2d;
             }
             break;
         }
         case TACKY::NodeType::DoubleToUInt:
         {
-            auto d2u = std::static_pointer_cast<TACKY::DoubleToUInt>(instr);
+            auto d2u = static_cast<TACKY::DoubleToUInt *>(instr);
             auto new_src = replace(d2u->getSrc());
             if (new_src != d2u->getSrc())
             {
-                auto new_d2u = std::make_shared<TACKY::DoubleToUInt>(new_src, d2u->getDst());
-                return std::make_pair(reaching_copies, new_d2u);
+                auto new_d2u = arena.alloc<TACKY::DoubleToUInt>(new_src, d2u->getDst());
+                return new_d2u;
             }
             break;
         }
         case TACKY::NodeType::UIntToDouble:
         {
-            auto u2d = std::static_pointer_cast<TACKY::UIntToDouble>(instr);
+            auto u2d = static_cast<TACKY::UIntToDouble *>(instr);
             auto new_src = replace(u2d->getSrc());
             if (new_src != u2d->getSrc())
             {
-                auto new_u2d = std::make_shared<TACKY::UIntToDouble>(new_src, u2d->getDst());
-                return std::make_pair(reaching_copies, new_u2d);
+                auto new_u2d = arena.alloc<TACKY::UIntToDouble>(new_src, u2d->getDst());
+                return new_u2d;
             }
             break;
         }
         case TACKY::NodeType::Truncate:
         {
-            auto t = std::static_pointer_cast<TACKY::Truncate>(instr);
+            auto t = static_cast<TACKY::Truncate *>(instr);
             auto new_src = replace(t->getSrc());
             if (new_src != t->getSrc())
             {
-                auto new_t = std::make_shared<TACKY::Truncate>(new_src, t->getDst());
-                return std::make_pair(reaching_copies, new_t);
+                auto new_t = arena.alloc<TACKY::Truncate>(new_src, t->getDst());
+                return new_t;
             }
             break;
         }
         case TACKY::NodeType::Load:
         {
-            auto load = std::static_pointer_cast<TACKY::Load>(instr);
+            auto load = static_cast<TACKY::Load *>(instr);
             auto new_src_ptr = replace(load->getSrcPtr());
             if (new_src_ptr != load->getSrcPtr())
             {
-                auto new_load = std::make_shared<TACKY::Load>(new_src_ptr, load->getDst());
-                return std::make_pair(reaching_copies, new_load);
+                auto new_load = arena.alloc<TACKY::Load>(new_src_ptr, load->getDst());
+                return new_load;
             }
             break;
         }
         case TACKY::NodeType::Store:
         {
-            auto store = std::static_pointer_cast<TACKY::Store>(instr);
+            auto store = static_cast<TACKY::Store *>(instr);
             auto new_src = replace(store->getSrc());
             if (new_src != store->getSrc())
             {
-                auto new_store = std::make_shared<TACKY::Store>(new_src, store->getDstPtr());
-                return std::make_pair(reaching_copies, new_store);
+                auto new_store = arena.alloc<TACKY::Store>(new_src, store->getDstPtr());
+                return new_store;
             }
             break;
         }
         case TACKY::NodeType::AddPtr:
         {
-            auto addptr = std::static_pointer_cast<TACKY::AddPtr>(instr);
+            auto addptr = static_cast<TACKY::AddPtr *>(instr);
             auto new_ptr = replace(addptr->getPtr());
             auto new_index = replace(addptr->getIndex());
             if (new_ptr != addptr->getPtr() || new_index != addptr->getIndex())
             {
-                auto new_addptr = std::make_shared<TACKY::AddPtr>(new_ptr, new_index, addptr->getScale(), addptr->getDst());
-                return std::make_pair(reaching_copies, new_addptr);
+                auto new_addptr = arena.alloc<TACKY::AddPtr>(new_ptr, new_index, addptr->getScale(), addptr->getDst());
+                return new_addptr;
             }
             break;
         }
         case TACKY::NodeType::CopyToOffset:
         {
-            auto c2o = std::static_pointer_cast<TACKY::CopyToOffset>(instr);
+            auto c2o = static_cast<TACKY::CopyToOffset *>(instr);
             auto new_src = replace(c2o->getSrc());
             if (new_src != c2o->getSrc())
             {
-                auto new_c2o = std::make_shared<TACKY::CopyToOffset>(new_src, c2o->getDst(), c2o->getOffset());
-                return std::make_pair(reaching_copies, new_c2o);
+                auto new_c2o = arena.alloc<TACKY::CopyToOffset>(new_src, c2o->getDst(), c2o->getOffset());
+                return new_c2o;
             }
             break;
         }
         case TACKY::NodeType::CopyFromOffset:
         {
-            auto cfo = std::static_pointer_cast<TACKY::CopyFromOffset>(instr);
-            auto src_var = std::make_shared<TACKY::Var>(cfo->getSrc());
+            auto cfo = static_cast<TACKY::CopyFromOffset *>(instr);
+            // Since we need to replace the variable source but cfo has string, we wrap it
+            auto src_var = arena.alloc<TACKY::Var>(cfo->getSrc());
             auto replaced = replace(src_var);
             if (replaced != src_var)
             {
                 if (replaced->getType() == TACKY::NodeType::Var)
                 {
-                    auto new_cfo = std::make_shared<TACKY::CopyFromOffset>(
-                        static_cast<TACKY::Var *>(replaced.get())->getName(),
+                    auto new_cfo = arena.alloc<TACKY::CopyFromOffset>(
+                        static_cast<TACKY::Var *>(replaced)->getName(),
                         cfo->getOffset(),
                         cfo->getDst());
-                    return std::make_pair(reaching_copies, new_cfo);
+                    return new_cfo;
                 }
                 else
                 {
@@ -551,7 +552,7 @@ namespace CopyPropa
             break;
         }
 
-        return instr_pair;
+        return instr; // Unchanged
     }
 
     // Main entry: optimize copy propagation
@@ -559,6 +560,7 @@ namespace CopyPropa
         const std::set<std::string> &aliasedVars,
         const cfg::Graph<std::monostate, TACKY::Instruction> &cfg,
         const Symbols::SymbolTable &symbolTable,
+        ArenaAllocator &arena,
         bool debug)
     {
         auto annotated_cfg = findReachingCopies(aliasedVars, cfg, symbolTable, debug);
@@ -571,13 +573,13 @@ namespace CopyPropa
         cfg::Graph<ReachingCopies, TACKY::Instruction> transformed_cfg = annotated_cfg;
         for (auto &[idx, block] : transformed_cfg.basicBlocks)
         {
-            std::vector<std::pair<ReachingCopies, std::shared_ptr<TACKY::Instruction>>> new_instrs;
+            std::vector<std::pair<ReachingCopies, TACKY::Instruction *>> new_instrs;
             for (const auto &instr_pair : block.instructions)
             {
-                auto rewritten = rewriteInstruction(instr_pair);
-                if (rewritten)
+                auto rewritten = rewriteInstruction(instr_pair, arena);
+                if (rewritten != nullptr)
                 {
-                    new_instrs.push_back(*rewritten);
+                    new_instrs.push_back({instr_pair.first, rewritten});
                 }
             }
             block.instructions = std::move(new_instrs);

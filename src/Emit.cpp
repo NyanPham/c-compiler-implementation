@@ -1,5 +1,4 @@
 #include <string>
-#include <memory>
 #include <format>
 #include <iostream>
 #include <fstream>
@@ -8,7 +7,7 @@
 #include "Emit.h"
 #include "Assembly.h"
 
-std::string Emit::suffix(const std::shared_ptr<Assembly::AsmType> &asmType)
+std::string Emit::suffix(Assembly::AsmType *asmType)
 {
     if (Assembly::isAsmByte(*asmType))
         return "b";
@@ -84,7 +83,7 @@ std::string Emit::emitGlobalDirective(bool global, const std::string &label)
     return "";
 }
 
-std::string Emit::showLongReg(const std::shared_ptr<Assembly::Reg> &reg)
+std::string Emit::showLongReg(Assembly::Reg *reg)
 {
     switch (reg->getName())
     {
@@ -125,9 +124,9 @@ std::string Emit::showLongReg(const std::shared_ptr<Assembly::Reg> &reg)
     }
 }
 
-std::string Emit::showOperand(const std::shared_ptr<Assembly::AsmType> &asmType, const std::shared_ptr<Assembly::Operand> &operand)
+std::string Emit::showOperand(Assembly::AsmType *asmType, Assembly::Operand *operand)
 {
-    if (auto reg = std::dynamic_pointer_cast<Assembly::Reg>(operand))
+    if (auto reg = dynamic_cast<Assembly::Reg *>(operand))
     {
         if (Assembly::isAsmByte(*asmType))
             return showByteReg(reg);
@@ -141,12 +140,12 @@ std::string Emit::showOperand(const std::shared_ptr<Assembly::AsmType> &asmType,
             throw std::runtime_error("Internal error: can't store non-scalar operand in register");
     }
 
-    if (auto imm = std::dynamic_pointer_cast<Assembly::Imm>(operand))
+    if (auto imm = dynamic_cast<Assembly::Imm *>(operand))
     {
         return std::format("${}", std::to_string(imm->getValue()));
     }
 
-    if (auto memory = std::dynamic_pointer_cast<Assembly::Memory>(operand))
+    if (auto memory = dynamic_cast<Assembly::Memory *>(operand))
     {
         if (memory->getOffset() == 0)
             return std::format("({})", showQuadwordReg(memory->getReg()));
@@ -154,7 +153,7 @@ std::string Emit::showOperand(const std::shared_ptr<Assembly::AsmType> &asmType,
             return std::format("{}({})", memory->getOffset(), showQuadwordReg(memory->getReg()));
     }
 
-    if (auto data = std::dynamic_pointer_cast<Assembly::Data>(operand))
+    if (auto data = dynamic_cast<Assembly::Data *>(operand))
     {
         auto lbl = _asmSymbolTable.isConstant(data->getName())
                        ? showLocalLabel(data->getName())
@@ -166,7 +165,7 @@ std::string Emit::showOperand(const std::shared_ptr<Assembly::AsmType> &asmType,
             return std::format("{}+{}(%rip)", lbl, data->getOffset());
     }
 
-    if (auto indexed = std::dynamic_pointer_cast<Assembly::Indexed>(operand))
+    if (auto indexed = dynamic_cast<Assembly::Indexed *>(operand))
     {
         return std::format("({}, {}, {})", showQuadwordReg(indexed->getBase()),
                            showQuadwordReg(indexed->getIndex()),
@@ -174,13 +173,13 @@ std::string Emit::showOperand(const std::shared_ptr<Assembly::AsmType> &asmType,
     }
 
     // Printing Pseudo is only for debugging
-    if (auto pseudo = std::dynamic_pointer_cast<Assembly::Pseudo>(operand))
+    if (auto pseudo = dynamic_cast<Assembly::Pseudo *>(operand))
     {
         return pseudo->getName();
     }
 
     // Printing PseudoMem is only for debugging
-    if (auto pseudoMem = std::dynamic_pointer_cast<Assembly::PseudoMem>(operand))
+    if (auto pseudoMem = dynamic_cast<Assembly::PseudoMem *>(operand))
     {
         return std::format("{}({})", pseudoMem->getOffset(), pseudoMem->getBase());
     }
@@ -188,7 +187,7 @@ std::string Emit::showOperand(const std::shared_ptr<Assembly::AsmType> &asmType,
     throw std::runtime_error("Internal Error: Unknown operand!");
 }
 
-std::string Emit::showByteReg(const std::shared_ptr<Assembly::Reg> &reg)
+std::string Emit::showByteReg(Assembly::Reg *reg)
 {
     switch (reg->getName())
     {
@@ -229,17 +228,18 @@ std::string Emit::showByteReg(const std::shared_ptr<Assembly::Reg> &reg)
     }
 }
 
-std::string Emit::showByteOperand(const std::shared_ptr<Assembly::Operand> &operand)
+std::string Emit::showByteOperand(Assembly::Operand *operand)
 {
-    if (auto reg = std::dynamic_pointer_cast<Assembly::Reg>(operand))
+    if (auto reg = dynamic_cast<Assembly::Reg *>(operand))
     {
         return showByteReg(reg);
     }
 
-    return showOperand(std::make_shared<Assembly::AsmType>(Assembly::Longword()), operand);
+    Assembly::AsmType longwordType = Assembly::Longword();
+    return showOperand(&longwordType, operand);
 }
 
-std::string Emit::showQuadwordReg(const std::shared_ptr<Assembly::Reg> &reg)
+std::string Emit::showQuadwordReg(Assembly::Reg *reg)
 {
     switch (reg->getName())
     {
@@ -280,17 +280,18 @@ std::string Emit::showQuadwordReg(const std::shared_ptr<Assembly::Reg> &reg)
     }
 }
 
-std::string Emit::showQuadwordOperand(const std::shared_ptr<Assembly::Operand> &operand)
+std::string Emit::showQuadwordOperand(Assembly::Operand *operand)
 {
-    if (auto reg = std::dynamic_pointer_cast<Assembly::Reg>(operand))
+    if (auto reg = dynamic_cast<Assembly::Reg *>(operand))
     {
         return showQuadwordReg(reg);
     }
 
-    return showOperand(std::make_shared<Assembly::AsmType>(Assembly::Quadword()), operand);
+    Assembly::AsmType quadwordType = Assembly::Quadword();
+    return showOperand(&quadwordType, operand);
 }
 
-std::string Emit::showDoubleReg(const std::shared_ptr<Assembly::Reg> &reg)
+std::string Emit::showDoubleReg(Assembly::Reg *reg)
 {
     switch (reg->getName())
     {
@@ -331,7 +332,7 @@ std::string Emit::showDoubleReg(const std::shared_ptr<Assembly::Reg> &reg)
     }
 }
 
-std::string Emit::showFunName(const std::shared_ptr<Assembly::Call> &fnCall)
+std::string Emit::showFunName(Assembly::Call *fnCall)
 {
     // Target the Linux
     if (_asmSymbolTable.isDefined(fnCall->getFnName()))
@@ -429,23 +430,23 @@ std::string Emit::showBinaryOp(Assembly::BinaryOp op)
     }
 }
 
-std::string Emit::emitInst(std::shared_ptr<Assembly::Instruction> inst)
+std::string Emit::emitInst(Assembly::Instruction *inst)
 {
     switch (inst->getType())
     {
     case Assembly::NodeType::Mov:
     {
-        auto mov = std::dynamic_pointer_cast<Assembly::Mov>(inst);
+        auto mov = static_cast<Assembly::Mov *>(inst);
         return std::format("\tmov{}\t{}, {}\n", suffix(mov->getAsmType()), showOperand(mov->getAsmType(), mov->getSrc()), showOperand(mov->getAsmType(), mov->getDst()));
     }
     case Assembly::NodeType::Unary:
     {
-        auto unary = std::dynamic_pointer_cast<Assembly::Unary>(inst);
+        auto unary = static_cast<Assembly::Unary *>(inst);
         return std::format("\t{}{}\t{}\n", showUnaryOp(unary->getOp()), suffix(unary->getAsmType()), showOperand(unary->getAsmType(), unary->getOperand()));
     }
     case Assembly::NodeType::Binary:
     {
-        auto binary = std::dynamic_pointer_cast<Assembly::Binary>(inst);
+        auto binary = static_cast<Assembly::Binary *>(inst);
         // Special logic: emit CX reg as %cl
         if (binary->getOp() == Assembly::BinaryOp::Sal || binary->getOp() == Assembly::BinaryOp::Sar || binary->getOp() == Assembly::BinaryOp::Shl || binary->getOp() == Assembly::BinaryOp::Shr)
         {
@@ -453,11 +454,13 @@ std::string Emit::emitInst(std::shared_ptr<Assembly::Instruction> inst)
         }
         else if (binary->getOp() == Assembly::BinaryOp::Xor && Assembly::isAsmDouble(*binary->getAsmType()))
         {
-            return std::format("\txorpd\t{}, {}\n", showOperand(std::make_shared<Assembly::AsmType>(Assembly::Double()), binary->getSrc()), showOperand(std::make_shared<Assembly::AsmType>(Assembly::Double()), binary->getDst()));
+            Assembly::AsmType doubleType = Assembly::Double();
+            return std::format("\txorpd\t{}, {}\n", showOperand(&doubleType, binary->getSrc()), showOperand(&doubleType, binary->getDst()));
         }
         else if (binary->getOp() == Assembly::BinaryOp::Mult && Assembly::isAsmDouble(*binary->getAsmType()))
         {
-            return std::format("\tmulsd\t{}, {}\n", showOperand(std::make_shared<Assembly::AsmType>(Assembly::Double()), binary->getSrc()), showOperand(std::make_shared<Assembly::AsmType>(Assembly::Double()), binary->getDst()));
+            Assembly::AsmType doubleType = Assembly::Double();
+            return std::format("\tmulsd\t{}, {}\n", showOperand(&doubleType, binary->getSrc()), showOperand(&doubleType, binary->getDst()));
         }
         else
         {
@@ -466,11 +469,12 @@ std::string Emit::emitInst(std::shared_ptr<Assembly::Instruction> inst)
     }
     case Assembly::NodeType::Cmp:
     {
-        auto cmp = std::dynamic_pointer_cast<Assembly::Cmp>(inst);
+        auto cmp = static_cast<Assembly::Cmp *>(inst);
 
         if (Assembly::isAsmDouble(*cmp->getAsmType()))
         {
-            return std::format("\tcomisd\t{}, {}\n", showOperand(std::make_shared<Assembly::AsmType>(Assembly::Double()), cmp->getSrc()), showOperand(std::make_shared<Assembly::AsmType>(Assembly::Double()), cmp->getDst()));
+            Assembly::AsmType doubleType = Assembly::Double();
+            return std::format("\tcomisd\t{}, {}\n", showOperand(&doubleType, cmp->getSrc()), showOperand(&doubleType, cmp->getDst()));
         }
         else
         {
@@ -479,22 +483,23 @@ std::string Emit::emitInst(std::shared_ptr<Assembly::Instruction> inst)
     }
     case Assembly::NodeType::Idiv:
     {
-        auto idiv = std::dynamic_pointer_cast<Assembly::Idiv>(inst);
+        auto idiv = static_cast<Assembly::Idiv *>(inst);
         return std::format("\tidiv{}\t{}\n", suffix(idiv->getAsmType()), showOperand(idiv->getAsmType(), idiv->getOperand()));
     }
     case Assembly::NodeType::Div:
     {
-        auto div = std::dynamic_pointer_cast<Assembly::Div>(inst);
+        auto div = static_cast<Assembly::Div *>(inst);
         return std::format("\tdiv{}\t{}\n", suffix(div->getAsmType()), showOperand(div->getAsmType(), div->getOperand()));
     }
     case Assembly::NodeType::Lea:
     {
-        auto lea = std::dynamic_pointer_cast<Assembly::Lea>(inst);
-        return std::format("\tleaq\t{}, {}\n", showOperand(std::make_shared<Assembly::AsmType>(Assembly::Quadword()), lea->getSrc()), showOperand(std::make_shared<Assembly::AsmType>(Assembly::Quadword()), lea->getDst()));
+        auto lea = static_cast<Assembly::Lea *>(inst);
+        Assembly::AsmType quadwordType = Assembly::Quadword();
+        return std::format("\tleaq\t{}, {}\n", showOperand(&quadwordType, lea->getSrc()), showOperand(&quadwordType, lea->getDst()));
     }
     case Assembly::NodeType::Cdq:
     {
-        auto cdq = std::dynamic_pointer_cast<Assembly::Cdq>(inst);
+        auto cdq = static_cast<Assembly::Cdq *>(inst);
         if (Assembly::isAsmLongword(*cdq->getAsmType()))
             return "\tcdq\n";
         else if (Assembly::isAsmQuadword(*cdq->getAsmType()))
@@ -504,27 +509,27 @@ std::string Emit::emitInst(std::shared_ptr<Assembly::Instruction> inst)
     }
     case Assembly::NodeType::Jmp:
     {
-        auto jmp = std::dynamic_pointer_cast<Assembly::Jmp>(inst);
+        auto jmp = static_cast<Assembly::Jmp *>(inst);
         return std::format("\tjmp\t{}\n", showLocalLabel(jmp->getTarget()));
     }
     case Assembly::NodeType::JmpCC:
     {
-        auto jmpCC = std::dynamic_pointer_cast<Assembly::JmpCC>(inst);
+        auto jmpCC = static_cast<Assembly::JmpCC *>(inst);
         return std::format("\tj{}\t{}\n", showCondCode(jmpCC->getCondCode()), showLocalLabel(jmpCC->getTarget()));
     }
     case Assembly::NodeType::SetCC:
     {
-        auto setCC = std::dynamic_pointer_cast<Assembly::SetCC>(inst);
+        auto setCC = static_cast<Assembly::SetCC *>(inst);
         return std::format("\tset{}\t{}\n", showCondCode(setCC->getCondCode()), showByteOperand(setCC->getOperand()));
     }
     case Assembly::NodeType::Label:
     {
-        auto label = std::dynamic_pointer_cast<Assembly::Label>(inst);
+        auto label = static_cast<Assembly::Label *>(inst);
         return std::format("{}:\n", showLocalLabel(label->getName()));
     }
     case Assembly::NodeType::Push:
     {
-        auto push = std::dynamic_pointer_cast<Assembly::Push>(inst);
+        auto push = static_cast<Assembly::Push *>(inst);
         try
         {
             return std::format("\tpushq\t{}\n", showQuadwordOperand(push->getOperand()));
@@ -532,43 +537,46 @@ std::string Emit::emitInst(std::shared_ptr<Assembly::Instruction> inst)
         catch (const std::exception &e)
         {
             // For intermediate/debug output only
-            return std::format("\tpushq\t{}\n", showOperand(std::make_shared<Assembly::AsmType>(Assembly::Double()), push->getOperand()));
+            Assembly::AsmType doubleType = Assembly::Double();
+            return std::format("\tpushq\t{}\n", showOperand(&doubleType, push->getOperand()));
         }
     }
 
     case Assembly::NodeType::Pop:
     {
-        auto pop = std::dynamic_pointer_cast<Assembly::Pop>(inst);
+        auto pop = static_cast<Assembly::Pop *>(inst);
         return std::format("\tpopq\t{}\n", showQuadwordReg(pop->getReg()));
     }
 
     case Assembly::NodeType::Call:
     {
-        auto call = std::dynamic_pointer_cast<Assembly::Call>(inst);
+        auto call = static_cast<Assembly::Call *>(inst);
         return std::format("\tcall\t{}\n", showFunName(call));
     }
 
     case Assembly::NodeType::Movsx:
     {
-        auto movsx = std::dynamic_pointer_cast<Assembly::Movsx>(inst);
+        auto movsx = static_cast<Assembly::Movsx *>(inst);
         return std::format("\tmovs{}{} \t{}, {}\n", suffix(movsx->getSrcType()), suffix(movsx->getDstType()), showOperand(movsx->getSrcType(), movsx->getSrc()), showOperand(movsx->getDstType(), movsx->getDst()));
     }
 
     case Assembly::NodeType::MovZeroExtend:
     {
-        auto movzx = std::dynamic_pointer_cast<Assembly::MovZeroExtend>(inst);
+        auto movzx = static_cast<Assembly::MovZeroExtend *>(inst);
         return std::format("\tmovz{}{} \t{}, {}\n", suffix(movzx->getSrcType()), suffix(movzx->getDstType()), showOperand(movzx->getSrcType(), movzx->getSrc()), showOperand(movzx->getDstType(), movzx->getDst()));
     }
 
     case Assembly::NodeType::Cvtsi2sd:
     {
-        auto cvt = std::dynamic_pointer_cast<Assembly::Cvtsi2sd>(inst);
-        return std::format("\tcvtsi2sd{}\t{}, {}\n", suffix(cvt->getAsmType()), showOperand(cvt->getAsmType(), cvt->getSrc()), showOperand(std::make_shared<Assembly::AsmType>(Assembly::Double()), cvt->getDst()));
+        auto cvt = static_cast<Assembly::Cvtsi2sd *>(inst);
+        Assembly::AsmType doubleType = Assembly::Double();
+        return std::format("\tcvtsi2sd{}\t{}, {}\n", suffix(cvt->getAsmType()), showOperand(cvt->getAsmType(), cvt->getSrc()), showOperand(&doubleType, cvt->getDst()));
     }
     case Assembly::NodeType::Cvttsd2si:
     {
-        auto cvt = std::dynamic_pointer_cast<Assembly::Cvttsd2si>(inst);
-        return std::format("\tcvttsd2si{}\t{}, {}\n", suffix(cvt->getAsmType()), showOperand(std::make_shared<Assembly::AsmType>(Assembly::Double()), cvt->getSrc()), showOperand(cvt->getAsmType(), cvt->getDst()));
+        auto cvt = static_cast<Assembly::Cvttsd2si *>(inst);
+        Assembly::AsmType doubleType = Assembly::Double();
+        return std::format("\tcvttsd2si{}\t{}, {}\n", suffix(cvt->getAsmType()), showOperand(&doubleType, cvt->getSrc()), showOperand(cvt->getAsmType(), cvt->getDst()));
     }
     case Assembly::NodeType::Ret:
     {
@@ -589,9 +597,9 @@ std::string Emit::emitConstant(const std::string &name, size_t alignement, const
     return contents;
 }
 
-std::string Emit::emitTopLevel(std::shared_ptr<Assembly::TopLevel> topLevel)
+std::string Emit::emitTopLevel(Assembly::TopLevel *topLevel)
 {
-    if (auto fun = std::dynamic_pointer_cast<Assembly::Function>(topLevel))
+    if (auto fun = dynamic_cast<Assembly::Function *>(topLevel))
     {
         std::string label = showLabel(fun->getName());
         std::string result = std::format("{}{}:\n\tpushq\t%rbp\n\tmovq\t%rsp, %rbp\n", emitGlobalDirective(fun->isGlobal(), label), label);
@@ -601,7 +609,7 @@ std::string Emit::emitTopLevel(std::shared_ptr<Assembly::TopLevel> topLevel)
         }
         return result;
     }
-    else if (auto staticVar = std::dynamic_pointer_cast<Assembly::StaticVariable>(topLevel))
+    else if (auto staticVar = dynamic_cast<Assembly::StaticVariable *>(topLevel))
     {
         // Initializers::isZero returns False for all doubles
         auto label = showLabel(staticVar->getName());
@@ -625,7 +633,7 @@ std::string Emit::emitTopLevel(std::shared_ptr<Assembly::TopLevel> topLevel)
             return std::format("{}\t.data\n\t{} {}\n{}:\n\t{}\n", emitGlobalDirective(staticVar->isGlobal(), label), alignDirective(), std::to_string(staticVar->getAlignment()), label, initsStr);
         }
     }
-    else if (auto staticConst = std::dynamic_pointer_cast<Assembly::StaticConstant>(topLevel))
+    else if (auto staticConst = dynamic_cast<Assembly::StaticConstant *>(topLevel))
     {
         return emitConstant(staticConst->getName(), staticConst->getAlignment(), staticConst->getInit());
     }
@@ -633,7 +641,7 @@ std::string Emit::emitTopLevel(std::shared_ptr<Assembly::TopLevel> topLevel)
         throw std::runtime_error("Internal error: Unknown assembly toplevel type");
 }
 
-void Emit::emit(std::shared_ptr<Assembly::Program> prog, const std::string &output)
+void Emit::emit(Assembly::Program *prog, const std::string &output)
 {
     std::string content{""};
 

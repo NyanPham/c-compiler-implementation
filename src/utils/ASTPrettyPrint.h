@@ -3,7 +3,6 @@
 
 #include <iostream>
 #include <string>
-#include <memory>
 #include "./../AST.h"
 #include "./../Types.h"
 #include "./../Const.h"
@@ -185,7 +184,7 @@ private:
         std::cout << getIndent() << "Program(\n";
         increaseIndent();
 
-        for (const auto &decl : program.getDeclarations())
+        for (const auto decl : program.getDeclarations())
         {
             visit(*decl);
         }
@@ -207,12 +206,12 @@ private:
         }
         std::cout << getIndent() << "],\n";
 
-        if (fnDecl.getOptBody().has_value())
+        if (fnDecl.getBody() != nullptr)
         {
             std::cout << getIndent() << "body=\n";
             increaseIndent();
 
-            for (auto item : fnDecl.getOptBody().value())
+            for (auto item : *fnDecl.getBody())
             {
                 visit(*item);
             }
@@ -257,9 +256,9 @@ private:
         std::cout << getIndent() << "name=\"" << varDecl.getName() << "\",\n";
         std::cout << getIndent() << "varType=" << Types::dataTypeToString(varDecl.getVarType()) << ",\n";
         std::cout << getIndent() << "init=";
-        if (varDecl.getOptInit().has_value())
+        if (varDecl.getInit() != nullptr)
         {
-            visitInitializer(*varDecl.getOptInit().value(), false);
+            visitInitializer(*varDecl.getInit(), false);
         }
         else
         {
@@ -313,7 +312,7 @@ private:
             std::cout << "CompoundInit(\n";
             increaseIndent();
             const auto &inits = static_cast<const AST::CompoundInit &>(init).getInits();
-            for (const auto &subInit : inits)
+            for (const auto subInit : inits)
             {
                 visitInitializer(*subInit, true);
             }
@@ -373,9 +372,9 @@ private:
         std::cout << "InitExp(\n";
         increaseIndent();
         std::cout << getIndent() << "exp=";
-        if (initExp.getOptExp().has_value())
+        if (initExp.getExp() != nullptr)
         {
-            visit(*initExp.getOptExp().value(), false);
+            visit(*initExp.getExp(), false);
         }
         else
         {
@@ -391,9 +390,9 @@ private:
             std::cout << getIndent();
         std::cout << "Return(\n";
         increaseIndent();
-        if (ret.getOptValue().has_value())
+        if (ret.getValue() != nullptr)
         {
-            visit(*ret.getOptValue().value());
+            visit(*ret.getValue());
         }
         else
         {
@@ -770,7 +769,7 @@ private:
         increaseIndent();
         std::cout << getIndent() << "name=\"" << fnCall.getName() << "\",\n";
         std::cout << getIndent() << "args=[\n";
-        for (const auto &arg : fnCall.getArgs())
+        for (const auto arg : fnCall.getArgs())
         {
             visit(*arg, true);
         }
@@ -812,10 +811,10 @@ private:
         std::cout << getIndent() << "thenClause=";
         visit(*ifStmt.getThenClause(), false);
 
-        if (ifStmt.getOptElseClause().has_value())
+        if (ifStmt.getElseClause() != nullptr)
         {
             std::cout << getIndent() << "elseClause=";
-            visit(*ifStmt.getOptElseClause().value(), false);
+            visit(*ifStmt.getElseClause(), false);
         }
 
         decreaseIndent();
@@ -830,7 +829,7 @@ private:
         std::cout << "Compound(\n";
         increaseIndent();
 
-        for (const auto &item : compound.getBlock())
+        for (const auto item : compound.getBlock())
         {
             visit(*item);
         }
@@ -883,6 +882,7 @@ private:
         decreaseIndent();
         std::cout << getIndent() << "),\n";
     }
+
     void visitFor(const AST::For &forLoop, bool indent = true)
     {
         if (indent)
@@ -892,19 +892,19 @@ private:
         increaseIndent();
 
         std::cout << getIndent() << "init=";
-        auto &init = forLoop.getInit();
+        auto init = forLoop.getInit();
 
         if (init->getType() == AST::NodeType::InitDecl)
         {
-            visit(*static_cast<AST::InitDecl &>(*init).getDecl(), false);
+            visit(*static_cast<AST::InitDecl *>(init)->getDecl(), false);
         }
         else
         {
-            auto &expInit = static_cast<AST::InitExp &>(*init);
+            auto expInit = static_cast<AST::InitExp *>(init);
 
-            if (expInit.getOptExp().has_value())
+            if (expInit->getExp() != nullptr)
             {
-                visit(*expInit.getOptExp().value(), false);
+                visit(*expInit->getExp(), false);
             }
             else
             {
@@ -913,9 +913,9 @@ private:
         }
 
         std::cout << getIndent() << "condition=";
-        if (forLoop.getOptCondition().has_value())
+        if (forLoop.getCondition() != nullptr)
         {
-            visit(*forLoop.getOptCondition().value(), false);
+            visit(*forLoop.getCondition(), false);
         }
         else
         {
@@ -923,9 +923,9 @@ private:
         }
 
         std::cout << getIndent() << "post=";
-        if (forLoop.getOptPost().has_value())
+        if (forLoop.getPost() != nullptr)
         {
-            visit(*forLoop.getOptPost().value(), false);
+            visit(*forLoop.getPost(), false);
         }
         else
         {
@@ -986,9 +986,9 @@ private:
             increaseIndent();
             for (const auto &[key, value] : switchStmt.getOptCases().value())
             {
-                if (key.has_value())
+                if (key != nullptr)
                 {
-                    std::cout << getIndent() << "Case(" << Constants::toString(*key.value()) << ": " << value << ")\n";
+                    std::cout << getIndent() << "Case(" << Constants::toString(*key) << ": " << value << ")\n";
                 }
                 else
                 {
@@ -1133,7 +1133,7 @@ private:
         std::cout << getIndent() << "tag=\"" << typeDecl.getTag() << "\",\n";
         std::cout << getIndent() << "members=[\n";
         increaseIndent();
-        for (const auto &member : typeDecl.getMembers())
+        for (const auto member : typeDecl.getMembers())
         {
             visitMemberDeclaration(*member, true);
         }

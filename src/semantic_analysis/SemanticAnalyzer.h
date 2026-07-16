@@ -1,18 +1,17 @@
-
 #ifndef SEMANTIC_ANALYZER_H
 #define SEMANTIC_ANALYZER_H
 
-#include <memory>
 #include "../AST.h"
 #include "../Symbols.h"
 #include "../TypeTable.h"
+#include "../utils/ArenaAllocator.h"
 
 class SemanticAnalyzer
 {
 public:
-    SemanticAnalyzer(Symbols::SymbolTable &symbolTable, TypeTableNS::TypeTable &typeTable);
+    SemanticAnalyzer(Symbols::SymbolTable &symbolTable, TypeTableNS::TypeTable &typeTable, ArenaAllocator &arena);
 
-    std::shared_ptr<AST::Program> analyze(std::shared_ptr<AST::Program> ast);
+    AST::Program *analyze(AST::Program *ast);
 
     Symbols::SymbolTable &getSymbolTable();
     TypeTableNS::TypeTable &getTypeTable();
@@ -20,6 +19,7 @@ public:
 private:
     Symbols::SymbolTable &_symbolTable;
     TypeTableNS::TypeTable &_typeTable;
+    ArenaAllocator &_arena;
 };
 
 #endif

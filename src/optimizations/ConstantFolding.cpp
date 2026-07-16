@@ -3,15 +3,14 @@
 #include "../ConstConvert.h"
 #include "../Types.h"
 #include "../utils/TackyPrettyPrint.h"
-#include <memory>
-#include <optional>
 #include <iostream>
 
 // Helper: Evaluate a cast of a constant to the type of dst
-static std::shared_ptr<TACKY::Instruction> evaluateCast(
+static TACKY::Instruction *evaluateCast(
     const Constants::Const &srcConst,
-    const std::shared_ptr<TACKY::Val> &dst,
-    const Symbols::SymbolTable &symbolTable)
+    TACKY::Val *dst,
+    const Symbols::SymbolTable &symbolTable,
+    ArenaAllocator &arena)
 {
     auto dstType = TACKY::typeOfVal(dst, symbolTable);
     Constants::Const converted = Constants::makeIntZero();
@@ -23,8 +22,8 @@ static std::shared_ptr<TACKY::Instruction> evaluateCast(
     {
         converted = *ConstConvert::convert(dstType, std::make_shared<Constants::Const>(Constants::makeIntZero()));
     }
-    return std::make_shared<TACKY::Copy>(
-        std::make_shared<TACKY::Constant>(std::make_shared<Constants::Const>(converted)), dst);
+    return arena.alloc<TACKY::Copy>(
+        arena.alloc<TACKY::Constant>(std::make_shared<Constants::Const>(converted)), dst);
 }
 
 // Helper: int_of_bool
@@ -45,40 +44,40 @@ static Constants::Const evaluateUnop(TACKY::UnaryOp op, const Constants::Const &
         // Bitwise complement for integer types
         return std::visit([](auto &&val) -> Const
                           {
-            using T = std::decay_t<decltype(val)>;
-            if constexpr (std::is_same_v<T, ConstInt>)
-                return ConstInt{~val.val};
-            if constexpr (std::is_same_v<T, ConstLong>)
-                return ConstLong{~val.val};
-            if constexpr (std::is_same_v<T, ConstUInt>)
-                return ConstUInt{~val.val};
-            if constexpr (std::is_same_v<T, ConstULong>)
-                return ConstULong{~val.val};
-            if constexpr (std::is_same_v<T, ConstChar>)
-                return ConstChar{static_cast<int8_t>(~val.val)};
-            if constexpr (std::is_same_v<T, ConstUChar>)
-                return ConstUChar{static_cast<uint8_t>(~val.val)};
-            throw std::runtime_error("complement: unsupported type"); }, c);
+        using T = std::decay_t<decltype(val)>;
+        if constexpr (std::is_same_v<T, ConstInt>)
+            return ConstInt{~val.val};
+        if constexpr (std::is_same_v<T, ConstLong>)
+            return ConstLong{~val.val};
+        if constexpr (std::is_same_v<T, ConstUInt>)
+            return ConstUInt{~val.val};
+        if constexpr (std::is_same_v<T, ConstULong>)
+            return ConstULong{~val.val};
+        if constexpr (std::is_same_v<T, ConstChar>)
+            return ConstChar{static_cast<int8_t>(~val.val)};
+        if constexpr (std::is_same_v<T, ConstUChar>)
+            return ConstUChar{static_cast<uint8_t>(~val.val)};
+        throw std::runtime_error("complement: unsupported type"); }, c);
     case TACKY::UnaryOp::Negate:
         // Arithmetic negation for numeric types
         return std::visit([](auto &&val) -> Const
                           {
-            using T = std::decay_t<decltype(val)>;
-            if constexpr (std::is_same_v<T, ConstInt>)
-                return ConstInt{-val.val};
-            if constexpr (std::is_same_v<T, ConstLong>)
-                return ConstLong{-val.val};
-            if constexpr (std::is_same_v<T, ConstUInt>)
-                return ConstUInt{static_cast<uint32_t>(-static_cast<int32_t>(val.val))};
-            if constexpr (std::is_same_v<T, ConstULong>)
-                return ConstULong{static_cast<uint64_t>(-static_cast<int64_t>(val.val))};
-            if constexpr (std::is_same_v<T, ConstDouble>)
-                return ConstDouble{-val.val};
-            if constexpr (std::is_same_v<T, ConstChar>)
-                return ConstChar{static_cast<int8_t>(-val.val)};
-            if constexpr (std::is_same_v<T, ConstUChar>)
-                return ConstUChar{static_cast<uint8_t>(-static_cast<int8_t>(val.val))};
-            throw std::runtime_error("negate: unsupported type"); }, c);
+        using T = std::decay_t<decltype(val)>;
+        if constexpr (std::is_same_v<T, ConstInt>)
+            return ConstInt{-val.val};
+        if constexpr (std::is_same_v<T, ConstLong>)
+            return ConstLong{-val.val};
+        if constexpr (std::is_same_v<T, ConstUInt>)
+            return ConstUInt{static_cast<uint32_t>(-static_cast<int32_t>(val.val))};
+        if constexpr (std::is_same_v<T, ConstULong>)
+            return ConstULong{static_cast<uint64_t>(-static_cast<int64_t>(val.val))};
+        if constexpr (std::is_same_v<T, ConstDouble>)
+            return ConstDouble{-val.val};
+        if constexpr (std::is_same_v<T, ConstChar>)
+            return ConstChar{static_cast<int8_t>(-val.val)};
+        if constexpr (std::is_same_v<T, ConstUChar>)
+            return ConstUChar{static_cast<uint8_t>(-static_cast<int8_t>(val.val))};
+        throw std::runtime_error("negate: unsupported type"); }, c);
     }
     throw std::runtime_error("Unknown unary op");
 }
@@ -135,52 +134,55 @@ static Constants::Const evaluateBinop(TACKY::BinaryOp op, const Constants::Const
         return bitshiftLeft(c1, c2);
     case TACKY::BinaryOp::BitShiftRight:
         return bitshiftRight(c1, c2);
+    case TACKY::BinaryOp::And:
+    case TACKY::BinaryOp::Or:
+        throw std::runtime_error("Logical And/Or should not appear as BinaryOp in TACKY");
     }
     throw std::runtime_error("Unknown binary op");
 }
 
 // Try to constant fold a single instruction
-static std::optional<std::shared_ptr<TACKY::Instruction>>
-optimizeInstruction(const std::shared_ptr<TACKY::Instruction> &instr, const Symbols::SymbolTable &symbolTable)
+static TACKY::Instruction *
+optimizeInstruction(TACKY::Instruction *instr, const Symbols::SymbolTable &symbolTable, ArenaAllocator &arena)
 {
     using namespace TACKY;
     switch (instr->getType())
     {
     case NodeType::Unary:
     {
-        auto u = std::static_pointer_cast<Unary>(instr);
+        auto u = static_cast<Unary *>(instr);
         if (u->getSrc()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(u->getSrc())->getConst();
+            auto c = *static_cast<Constant *>(u->getSrc())->getConst();
             auto new_src = evaluateUnop(u->getOp(), c);
-            return std::make_shared<Copy>(
-                std::make_shared<Constant>(std::make_shared<Constants::Const>(new_src)),
+            return arena.alloc<Copy>(
+                arena.alloc<Constant>(std::make_shared<Constants::Const>(new_src)),
                 u->getDst());
         }
         break;
     }
     case NodeType::Binary:
     {
-        auto b = std::static_pointer_cast<Binary>(instr);
+        auto b = static_cast<Binary *>(instr);
         if (b->getSrc1()->getType() == NodeType::Constant && b->getSrc2()->getType() == NodeType::Constant)
         {
-            auto c1 = *std::static_pointer_cast<Constant>(b->getSrc1())->getConst();
-            auto c2 = *std::static_pointer_cast<Constant>(b->getSrc2())->getConst();
+            auto c1 = *static_cast<Constant *>(b->getSrc1())->getConst();
+            auto c2 = *static_cast<Constant *>(b->getSrc2())->getConst();
             auto new_src = evaluateBinop(b->getOp(), c1, c2);
-            return std::make_shared<Copy>(
-                std::make_shared<Constant>(std::make_shared<Constants::Const>(new_src)),
+            return arena.alloc<Copy>(
+                arena.alloc<Constant>(std::make_shared<Constants::Const>(new_src)),
                 b->getDst());
         }
         break;
     }
     case NodeType::JumpIfZero:
     {
-        auto jz = std::static_pointer_cast<JumpIfZero>(instr);
+        auto jz = static_cast<JumpIfZero *>(instr);
         if (jz->getCond()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<const Constant>(jz->getCond())->getConst();
+            auto c = *static_cast<Constant *>(jz->getCond())->getConst();
             if (Constants::isZero(c))
-                return std::make_shared<Jump>(jz->getTarget());
+                return arena.alloc<Jump>(jz->getTarget());
             else
                 return nullptr;
         }
@@ -188,95 +190,95 @@ optimizeInstruction(const std::shared_ptr<TACKY::Instruction> &instr, const Symb
     }
     case NodeType::JumpIfNotZero:
     {
-        auto jnz = std::static_pointer_cast<JumpIfNotZero>(instr);
+        auto jnz = static_cast<JumpIfNotZero *>(instr);
         if (jnz->getCond()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(jnz->getCond())->getConst();
+            auto c = *static_cast<Constant *>(jnz->getCond())->getConst();
             if (Constants::isZero(c))
                 return nullptr;
             else
-                return std::make_shared<Jump>(jnz->getTarget());
+                return arena.alloc<Jump>(jnz->getTarget());
         }
         break;
     }
     // Type conversions and copies
     case NodeType::Truncate:
     {
-        auto conv = std::static_pointer_cast<Truncate>(instr);
+        auto conv = static_cast<Truncate *>(instr);
         if (conv->getSrc()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(conv->getSrc())->getConst();
-            return evaluateCast(c, conv->getDst(), symbolTable);
+            auto c = *static_cast<Constant *>(conv->getSrc())->getConst();
+            return evaluateCast(c, conv->getDst(), symbolTable, arena);
         }
         break;
     }
     case NodeType::SignExtend:
     {
-        auto conv = std::static_pointer_cast<SignExtend>(instr);
+        auto conv = static_cast<SignExtend *>(instr);
         if (conv->getSrc()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(conv->getSrc())->getConst();
-            return evaluateCast(c, conv->getDst(), symbolTable);
+            auto c = *static_cast<Constant *>(conv->getSrc())->getConst();
+            return evaluateCast(c, conv->getDst(), symbolTable, arena);
         }
         break;
     }
     case NodeType::ZeroExtend:
     {
-        auto conv = std::static_pointer_cast<ZeroExtend>(instr);
+        auto conv = static_cast<ZeroExtend *>(instr);
         if (conv->getSrc()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(conv->getSrc())->getConst();
-            return evaluateCast(c, conv->getDst(), symbolTable);
+            auto c = *static_cast<Constant *>(conv->getSrc())->getConst();
+            return evaluateCast(c, conv->getDst(), symbolTable, arena);
         }
         break;
     }
     case NodeType::DoubleToInt:
     {
-        auto conv = std::static_pointer_cast<DoubleToInt>(instr);
+        auto conv = static_cast<DoubleToInt *>(instr);
         if (conv->getSrc()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(conv->getSrc())->getConst();
-            return evaluateCast(c, conv->getDst(), symbolTable);
+            auto c = *static_cast<Constant *>(conv->getSrc())->getConst();
+            return evaluateCast(c, conv->getDst(), symbolTable, arena);
         }
         break;
     }
     case NodeType::DoubleToUInt:
     {
-        auto conv = std::static_pointer_cast<DoubleToUInt>(instr);
+        auto conv = static_cast<DoubleToUInt *>(instr);
         if (conv->getSrc()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(conv->getSrc())->getConst();
-            return evaluateCast(c, conv->getDst(), symbolTable);
+            auto c = *static_cast<Constant *>(conv->getSrc())->getConst();
+            return evaluateCast(c, conv->getDst(), symbolTable, arena);
         }
         break;
     }
     case NodeType::IntToDouble:
     {
-        auto conv = std::static_pointer_cast<IntToDouble>(instr);
+        auto conv = static_cast<IntToDouble *>(instr);
         if (conv->getSrc()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(conv->getSrc())->getConst();
-            return evaluateCast(c, conv->getDst(), symbolTable);
+            auto c = *static_cast<Constant *>(conv->getSrc())->getConst();
+            return evaluateCast(c, conv->getDst(), symbolTable, arena);
         }
         break;
     }
     case NodeType::UIntToDouble:
     {
-        auto conv = std::static_pointer_cast<UIntToDouble>(instr);
+        auto conv = static_cast<UIntToDouble *>(instr);
         if (conv->getSrc()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(conv->getSrc())->getConst();
-            return evaluateCast(c, conv->getDst(), symbolTable);
+            auto c = *static_cast<Constant *>(conv->getSrc())->getConst();
+            return evaluateCast(c, conv->getDst(), symbolTable, arena);
         }
         break;
     }
     case NodeType::Copy:
     {
-        auto copy = std::static_pointer_cast<Copy>(instr);
+        auto copy = static_cast<Copy *>(instr);
         if (copy->getSrc()->getType() == NodeType::Constant)
         {
-            auto c = *std::static_pointer_cast<Constant>(copy->getSrc())->getConst();
-            return evaluateCast(c, copy->getDst(), symbolTable);
+            auto c = *static_cast<Constant *>(copy->getSrc())->getConst();
+            return evaluateCast(c, copy->getDst(), symbolTable, arena);
         }
         break;
     }
@@ -288,41 +290,41 @@ optimizeInstruction(const std::shared_ptr<TACKY::Instruction> &instr, const Symb
 }
 
 // Helper: Print the function body in a recognizable format
-static void debugPrintFunction(const std::string &debugLabel, const std::vector<std::shared_ptr<TACKY::Instruction>> &instructions)
+static void debugPrintFunction(const std::string &debugLabel, const std::vector<TACKY::Instruction *> &instructions, ArenaAllocator &arena)
 {
-    auto func = std::make_shared<TACKY::Function>(debugLabel, false, std::vector<std::string>{"UNKNOWN"}, instructions);
-    auto program = std::make_shared<TACKY::Program>(
-        std::vector<std::shared_ptr<TACKY::TopLevel>>{func});
+    auto func = arena.alloc<TACKY::Function>(debugLabel, false, std::vector<std::string>{"UNKNOWN"}, instructions);
+    auto program = arena.alloc<TACKY::Program>(std::vector<TACKY::TopLevel *>{func});
     std::cout << "=== " << debugLabel << " (constant folding) ===\n";
     TackyPrettyPrint printer;
     printer.visit(*program, false);
     std::cout << "\n";
 }
 
-std::vector<std::shared_ptr<TACKY::Instruction>>
+std::vector<TACKY::Instruction *>
 constantFold(const std::string &debugLabel,
-             const std::vector<std::shared_ptr<TACKY::Instruction>> &instructions,
+             const std::vector<TACKY::Instruction *> &instructions,
              const Symbols::SymbolTable &symbolTable,
+             ArenaAllocator &arena,
              bool debug)
 {
     if (debug)
     {
         std::cout << "[ConstantFolding] Before:\n";
-        debugPrintFunction(debugLabel, instructions);
+        debugPrintFunction(debugLabel, instructions, arena);
     }
 
-    std::vector<std::shared_ptr<TACKY::Instruction>> result;
-    for (const auto &instr : instructions)
+    std::vector<TACKY::Instruction *> result;
+    for (auto instr : instructions)
     {
-        auto opt = optimizeInstruction(instr, symbolTable);
-        if (opt && *opt)
-            result.push_back(*opt);
+        auto opt = optimizeInstruction(instr, symbolTable, arena);
+        if (opt != nullptr)
+            result.push_back(opt);
     }
 
     if (debug)
     {
         std::cout << "[ConstantFolding] After:\n";
-        debugPrintFunction(debugLabel, result);
+        debugPrintFunction(debugLabel, result, arena);
     }
 
     return result;

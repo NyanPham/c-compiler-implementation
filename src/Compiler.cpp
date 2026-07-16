@@ -14,6 +14,7 @@
 #include "backend/Backend.h"
 #include "Emit.h"
 #include "utils/DebugPrinter.h"
+#include "utils/ArenaAllocator.h"
 
 std::string Compiler::preprocess(const std::string &src)
 {
@@ -24,12 +25,12 @@ std::string Compiler::preprocess(const std::string &src)
 }
 
 // Helper to extract all instructions from a TACKY::Program
-std::vector<std::shared_ptr<TACKY::Instruction>> getAllInstructions(const std::shared_ptr<TACKY::Program> &program)
+std::vector<TACKY::Instruction*> getAllInstructions(TACKY::Program* program)
 {
-    std::vector<std::shared_ptr<TACKY::Instruction>> result;
+    std::vector<TACKY::Instruction*> result;
     for (const auto &topLevel : program->getTopLevels())
     {
-        if (auto func = std::dynamic_pointer_cast<TACKY::Function>(topLevel))
+        if (auto func = dynamic_cast<TACKY::Function*>(topLevel))
         {
             const auto &instrs = func->getInstructions();
             result.insert(result.end(), instrs.begin(), instrs.end());
@@ -75,7 +76,8 @@ int Compiler::compile(Stage stage, const std::vector<std::string> &srcFiles)
                 continue;
             }
 
-            auto parser = Parser();
+            ArenaAllocator astArena;
+            auto parser = Parser(astArena);
             auto ast = parser.parse(input);
             debugPrinter.printAST(*ast, "Parsed");
 
@@ -85,7 +87,7 @@ int Compiler::compile(Stage stage, const std::vector<std::string> &srcFiles)
             auto symbolTable = Symbols::SymbolTable();
             auto typeTable = TypeTableNS::TypeTable();
 
-            auto semanticAnalyzer = SemanticAnalyzer(symbolTable, typeTable);
+            auto semanticAnalyzer = SemanticAnalyzer(symbolTable, typeTable, astArena);
             auto analyzedAst = semanticAnalyzer.analyze(ast);
 
             debugPrinter.printAST(*analyzedAst, "Analyzed");
@@ -95,10 +97,11 @@ int Compiler::compile(Stage stage, const std::vector<std::string> &srcFiles)
             if (stage == Stage::Validate)
                 continue;
 
-            auto tackyGen = TackyGen(symbolTable, typeTable);
+            ArenaAllocator tackyArena;
+            auto tackyGen = TackyGen(symbolTable, typeTable, tackyArena);
             auto tacky = tackyGen.gen(analyzedAst);
 
-            auto optimizedTacky = optimize(_settings, file, *tacky, symbolTable);
+            auto optimizedTacky = optimize(_settings, file, tacky, symbolTable, tackyArena);
 
             debugPrinter.printSymbols(symbolTable, "Tacky Generation");
             debugPrinter.printTypes(typeTable, "Tacky Generation");
@@ -108,7 +111,8 @@ int Compiler::compile(Stage stage, const std::vector<std::string> &srcFiles)
             if (stage == Stage::Tacky)
                 continue;
 
-            auto backend = Backend(_settings, symbolTable, typeTable);
+            ArenaAllocator asmArena;
+            auto backend = Backend(_settings, symbolTable, typeTable, asmArena);
             auto [asmProgs, asmSymbolTable] = backend.generate(optimizedTacky, file);
 
             debugPrinter.printSymbols(symbolTable, "Code Generation");
@@ -170,7 +174,8 @@ void Compiler::assembleAndLink(const std::vector<std::string> &srcFiles, bool li
     if (link)
     {
         // Link all object files into a single executable
-        std::string outputFile = _settings.removeExtension(srcFiles[0]); // Use the first file's name for the executable
+        // Use the first file's name for the executable
+        std::string outputFile = _settings.removeExtension(srcFiles[0]);
         std::vector<std::string> gccArgs = objFiles;
         gccArgs.push_back("-o");
         gccArgs.push_back(outputFile);

@@ -45,12 +45,12 @@ void AsmSymbolTable::addFun(const std::string &funName, bool defined, bool retur
     symbols[funName] = Fun(defined, 0, returnOnStack, paramRegs, returnRegs);
 }
 
-void AsmSymbolTable::addVar(const std::string &varName, const std::shared_ptr<Assembly::AsmType> &t, bool isStatic)
+void AsmSymbolTable::addVar(const std::string &varName, Assembly::AsmType *t, bool isStatic)
 {
     symbols[varName] = Obj(*t, isStatic, false);
 }
 
-void AsmSymbolTable::addConstant(const std::string &constName, const std::shared_ptr<Assembly::AsmType> &t)
+void AsmSymbolTable::addConstant(const std::string &constName, Assembly::AsmType *t)
 {
     symbols[constName] = Obj(*t, true, true);
 }

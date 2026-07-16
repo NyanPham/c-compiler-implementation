@@ -1,14 +1,12 @@
 #include <optional>
-#include <memory>
 #include <string>
-#include <map>
+#include <stdexcept>
 
-#include "AST.h"
+#include "../AST.h"
 #include "LoopLabeling.h"
-#include "UniqueIds.h"
+#include "../UniqueIds.h"
 
-std::shared_ptr<AST::Statement>
-LoopLabeling::labelStatement(const std::shared_ptr<AST::Statement> &stmt, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId)
+AST::Statement *LoopLabeling::labelStatement(AST::Statement *stmt, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId)
 {
     switch (stmt->getType())
     {
@@ -19,7 +17,7 @@ LoopLabeling::labelStatement(const std::shared_ptr<AST::Statement> &stmt, std::o
             throw std::runtime_error("Break outside of loop!");
         }
 
-        return std::make_shared<AST::Break>(currBreakId.value());
+        return _arena.alloc<AST::Break>(currBreakId.value());
     }
     case AST::NodeType::Continue:
     {
@@ -28,63 +26,63 @@ LoopLabeling::labelStatement(const std::shared_ptr<AST::Statement> &stmt, std::o
             throw std::runtime_error("Continue outside of loop!");
         }
 
-        return std::make_shared<AST::Continue>(currContinueId.value());
+        return _arena.alloc<AST::Continue>(currContinueId.value());
     }
     case AST::NodeType::While:
     {
-        auto whileStmt = std::dynamic_pointer_cast<AST::While>(stmt);
+        auto whileStmt = static_cast<AST::While *>(stmt);
         auto newId = UniqueIds::makeLabel("while");
 
-        return std::make_shared<AST::While>(whileStmt->getCondition(), labelStatement(whileStmt->getBody(), newId, newId), newId);
+        return _arena.alloc<AST::While>(whileStmt->getCondition(), labelStatement(whileStmt->getBody(), newId, newId), newId);
     }
     case AST::NodeType::DoWhile:
     {
-        auto doWhileStmt = std::dynamic_pointer_cast<AST::DoWhile>(stmt);
+        auto doWhileStmt = static_cast<AST::DoWhile *>(stmt);
         auto newId = UniqueIds::makeLabel("do_while");
 
-        return std::make_shared<AST::DoWhile>(
+        return _arena.alloc<AST::DoWhile>(
             labelStatement(doWhileStmt->getBody(), newId, newId),
             doWhileStmt->getCondition(),
             newId);
     }
     case AST::NodeType::For:
     {
-        auto forStmt = std::dynamic_pointer_cast<AST::For>(stmt);
+        auto forStmt = static_cast<AST::For *>(stmt);
         auto newId = UniqueIds::makeLabel("for");
 
-        return std::make_shared<AST::For>(
+        return _arena.alloc<AST::For>(
             forStmt->getInit(),
-            forStmt->getOptCondition(),
-            forStmt->getOptPost(),
+            forStmt->getCondition(),
+            forStmt->getPost(),
             labelStatement(forStmt->getBody(), newId, newId),
             newId);
     }
     case AST::NodeType::Compound:
     {
-        auto compoundStmt = std::dynamic_pointer_cast<AST::Compound>(stmt);
-        return std::make_shared<AST::Compound>(labelBlock(compoundStmt->getBlock(), currBreakId, currContinueId));
+        auto compoundStmt = static_cast<AST::Compound *>(stmt);
+        return _arena.alloc<AST::Compound>(labelBlock(compoundStmt->getBlock(), currBreakId, currContinueId));
     }
     case AST::NodeType::If:
     {
-        auto ifStmt = std::dynamic_pointer_cast<AST::If>(stmt);
-        return std::make_shared<AST::If>(
+        auto ifStmt = static_cast<AST::If *>(stmt);
+        return _arena.alloc<AST::If>(
             ifStmt->getCondition(),
             labelStatement(ifStmt->getThenClause(), currBreakId, currContinueId),
-            ifStmt->getOptElseClause().has_value() ? std::make_optional(labelStatement(ifStmt->getOptElseClause().value(), currBreakId, currContinueId)) : std::nullopt);
+            ifStmt->getElseClause() != nullptr ? labelStatement(ifStmt->getElseClause(), currBreakId, currContinueId) : nullptr);
     }
     case AST::NodeType::LabeledStatement:
     {
-        auto labeledStmt = std::dynamic_pointer_cast<AST::LabeledStatement>(stmt);
-        return std::make_shared<AST::LabeledStatement>(
+        auto labeledStmt = static_cast<AST::LabeledStatement *>(stmt);
+        return _arena.alloc<AST::LabeledStatement>(
             labeledStmt->getLabel(),
             labelStatement(labeledStmt->getStatement(), currBreakId, currContinueId));
     }
     case AST::NodeType::Switch:
     {
-        auto switchStmt = std::dynamic_pointer_cast<AST::Switch>(stmt);
+        auto switchStmt = static_cast<AST::Switch *>(stmt);
         auto newBreakId = UniqueIds::makeLabel("switch");
 
-        return std::make_shared<AST::Switch>(
+        return _arena.alloc<AST::Switch>(
             switchStmt->getControl(),
             labelStatement(switchStmt->getBody(), newBreakId, currContinueId),
             switchStmt->getOptCases(),
@@ -92,18 +90,18 @@ LoopLabeling::labelStatement(const std::shared_ptr<AST::Statement> &stmt, std::o
     }
     case AST::NodeType::Case:
     {
-        auto caseStmt = std::dynamic_pointer_cast<AST::Case>(stmt);
+        auto caseStmt = static_cast<AST::Case *>(stmt);
 
-        return std::make_shared<AST::Case>(
+        return _arena.alloc<AST::Case>(
             caseStmt->getValue(),
             labelStatement(caseStmt->getBody(), currBreakId, currContinueId),
             caseStmt->getId());
     }
     case AST::NodeType::Default:
     {
-        auto defaultStmt = std::dynamic_pointer_cast<AST::Default>(stmt);
+        auto defaultStmt = static_cast<AST::Default *>(stmt);
 
-        return std::make_shared<AST::Default>(
+        return _arena.alloc<AST::Default>(
             labelStatement(defaultStmt->getBody(), currBreakId, currContinueId),
             defaultStmt->getId());
     }
@@ -117,8 +115,7 @@ LoopLabeling::labelStatement(const std::shared_ptr<AST::Statement> &stmt, std::o
     }
 }
 
-std::shared_ptr<AST::BlockItem>
-LoopLabeling::labelBlockItem(const std::shared_ptr<AST::BlockItem> &blockItem, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId)
+AST::BlockItem *LoopLabeling::labelBlockItem(AST::BlockItem *blockItem, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId)
 {
     switch (blockItem->getType())
     {
@@ -127,16 +124,15 @@ LoopLabeling::labelBlockItem(const std::shared_ptr<AST::BlockItem> &blockItem, s
     case AST::NodeType::TypeDeclaration:
         return blockItem;
     default:
-        return labelStatement(std::dynamic_pointer_cast<AST::Statement>(blockItem), currBreakId, currContinueId);
+        return labelStatement(static_cast<AST::Statement *>(blockItem), currBreakId, currContinueId);
     }
 }
 
-AST::Block
-LoopLabeling::labelBlock(const AST::Block &block, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId)
+AST::Block LoopLabeling::labelBlock(const AST::Block &block, std::optional<std::string> currBreakId, std::optional<std::string> currContinueId)
 {
     auto labeledBlock = AST::Block{};
 
-    for (const auto &blockItem : block)
+    for (auto blockItem : block)
     {
         auto labeledBlockitem = labelBlockItem(blockItem, currBreakId, currContinueId);
         labeledBlock.push_back(labeledBlockitem);
@@ -145,18 +141,19 @@ LoopLabeling::labelBlock(const AST::Block &block, std::optional<std::string> cur
     return labeledBlock;
 }
 
-std::shared_ptr<AST::Declaration>
-LoopLabeling::labelDeclaration(const std::shared_ptr<AST::Declaration> &decl)
+AST::Declaration *LoopLabeling::labelDeclaration(AST::Declaration *decl)
 {
-    if (auto fnDecl = std::dynamic_pointer_cast<AST::FunctionDeclaration>(decl))
+    if (auto fnDecl = dynamic_cast<AST::FunctionDeclaration *>(decl))
     {
-        if (!fnDecl->getOptBody().has_value())
+        if (fnDecl->getBody() == nullptr)
             return fnDecl;
 
-        return std::make_shared<AST::FunctionDeclaration>(
+        AST::Block *resolvedBody = _arena.alloc<AST::Block>(labelBlock(*fnDecl->getBody(), std::nullopt, std::nullopt));
+
+        return _arena.alloc<AST::FunctionDeclaration>(
             fnDecl->getName(),
             fnDecl->getParams(),
-            labelBlock(fnDecl->getOptBody().value(), std::nullopt, std::nullopt),
+            resolvedBody,
             fnDecl->getFunType(),
             fnDecl->getOptStorageClass());
     }
@@ -166,16 +163,15 @@ LoopLabeling::labelDeclaration(const std::shared_ptr<AST::Declaration> &decl)
     }
 }
 
-std::shared_ptr<AST::Program>
-LoopLabeling::labelLoops(const std::shared_ptr<AST::Program> &prog)
+AST::Program *LoopLabeling::labelLoops(AST::Program *prog)
 {
-    std::vector<std::shared_ptr<AST::Declaration>> labeledDecls;
+    std::vector<AST::Declaration *> labeledDecls;
     labeledDecls.reserve(prog->getDeclarations().size());
 
-    for (const auto &decl : prog->getDeclarations())
+    for (auto decl : prog->getDeclarations())
     {
         labeledDecls.push_back(labelDeclaration(decl));
     }
 
-    return std::make_shared<AST::Program>(labeledDecls);
+    return _arena.alloc<AST::Program>(labeledDecls);
 }

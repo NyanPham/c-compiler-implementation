@@ -39,7 +39,8 @@ SRCS = src/CFG.cpp \
        src/Types.cpp \
        src/TypeTable.cpp \
        src/UniqueIds.cpp \
-       src/utils/DebugPrinter.cpp
+       src/utils/DebugPrinter.cpp \
+       src/utils/ArenaAllocator.cpp
 
 # Generate object file names from source file names
 OBJS = $(SRCS:.cpp=.o)
